@@ -9,6 +9,7 @@ version's docs when adding options.
 """
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -29,6 +30,30 @@ def build_cmd(framework, model, port, extra_args):
     else:
         raise ValueError(f"unknown framework: {framework}")
     return cmd + list(extra_args)
+
+
+ERROR_RE = re.compile(r"(Error|error:|fatal|Assert|Traceback|requires)")
+
+
+def print_log_excerpt(log_path, context=3, tail=20):
+    """On a failed start, show the first error (the root cause, usually)
+    with some context, then the end of the log."""
+    try:
+        lines = Path(log_path).read_text(errors="replace").splitlines()
+    except OSError:
+        return
+    print(f"----- {log_path} -----", file=sys.stderr)
+    first = next((i for i, l in enumerate(lines) if ERROR_RE.search(l)), None)
+    if first is not None:
+        lo, hi = max(0, first - context), min(len(lines), first + context + 1)
+        print(f"first error at line {first + 1}:", file=sys.stderr)
+        for l in lines[lo:hi]:
+            print("  " + l, file=sys.stderr)
+        print("...", file=sys.stderr)
+    print(f"last {tail} lines:", file=sys.stderr)
+    for l in lines[-tail:]:
+        print("  " + l, file=sys.stderr)
+    print("-" * 40, file=sys.stderr)
 
 
 def wait_healthy(port, proc, timeout_s):
@@ -60,7 +85,12 @@ def serve(framework, model, port=30000, extra_args=(), log_dir="logs",
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True)
         try:
-            wait_healthy(port, proc, timeout_s)
+            try:
+                wait_healthy(port, proc, timeout_s)
+            except (RuntimeError, TimeoutError):
+                log.flush()
+                print_log_excerpt(log_path)
+                raise
             yield f"http://127.0.0.1:{port}"
         finally:
             if proc.poll() is None:

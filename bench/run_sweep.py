@@ -14,6 +14,7 @@ import asyncio
 import csv
 import json
 import math
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -28,11 +29,16 @@ from data.prepare_dataset import dataset_path  # noqa: E402
 
 
 def load_env_record(framework):
-    files = sorted(Path("results/env").glob(f"{framework}_*.json"))
-    if not files:
-        sys.exit(f"no results/env/{framework}_*.json; "
-                 f"run: python env/check_env.py --framework {framework}")
-    rec = json.loads(files[-1].read_text())
+    # Pick the record for the GPU this pod actually has: results/env can hold
+    # records from other pods (A30, Blackwell MIG, ...) and must not mislabel rows.
+    gpu = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()[0].strip()
+    path = Path("results/env") / f"{framework}_{gpu.replace(' ', '_')}.json"
+    if not path.exists():
+        sys.exit(f"no {path}; run: python env/check_env.py --framework {framework}")
+    rec = json.loads(path.read_text())
     return {
         "gpu": rec["gpus"][0]["name"] if rec["gpus"] else None,
         "gpu_total_gib": rec.get("gpu_total_gib"),
@@ -41,6 +47,12 @@ def load_env_record(framework):
         "torch_cuda": rec.get("torch_cuda"),
         "framework_version": rec.get("framework_version"),
     }
+
+
+def run_key(env, framework, var, rate, rep):
+    # The GPU is part of the key: a run done on one GPU type must not count
+    # as done on another (home, and with it results/, persists across pods).
+    return f"{env['gpu']}|{framework}|{var['name']}|{rate}|{rep}"
 
 
 def done_keys(csv_path):
@@ -91,14 +103,14 @@ def main():
 
     for var in [v for v in cfg["variants"] if v["framework"] == args.framework]:
         todo = [(rate, rep) for rate in rates for rep in range(cfg["repeats"])
-                if f"{args.framework}|{var['name']}|{rate}|{rep}" not in done]
+                if run_key(env, args.framework, var, rate, rep) not in done]
         if not todo:
             print(f"[{var['name']}] all runs done, skipping")
             continue
         with serve(args.framework, cfg["model"], args.port,
                    var.get("server_args", [])) as url:
             for rate, rep in todo:
-                key = f"{args.framework}|{var['name']}|{rate}|{rep}"
+                key = run_key(env, args.framework, var, rate, rep)
                 print(f"run {key}")
                 warm = items[:cfg["warmup_requests"]]
                 asyncio.run(run_load(url, cfg["model"], warm, math.inf, seed=0))
@@ -117,7 +129,7 @@ def main():
                     "metrics_json": json.dumps(metrics, sort_keys=True),
                 }
                 append_row(csv_path, row)
-                with open(raw_dir / f"{key.replace('|', '__')}.jsonl", "w") as f:
+                with open(raw_dir / f"{key.replace('|', '__').replace(' ', '_')}.jsonl", "w") as f:
                     for r in recs:
                         f.write(json.dumps(r) + "\n")
                 print(f"  ok={summ['num_ok']}/{summ['num_requests']} "

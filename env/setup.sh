@@ -37,6 +37,15 @@ if ! command -v nvidia-smi >/dev/null; then
   exit 1
 fi
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+# The pinned SGLang and vLLM releases ship CUDA 13 builds only (vLLM 0.34.0
+# has no CUDA 12 wheel), and CUDA 13 needs driver >= 580. Older-driver pods
+# would silently end up with a CPU torch, so stop here instead.
+DRIVER="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n1)"
+if [ "${DRIVER%%.*}" -lt 580 ]; then
+  echo "ERROR: driver $DRIVER supports CUDA 12.x only; the pinned frameworks" \
+       "need CUDA 13 (driver >= 580). Restart the pod to get another GPU." >&2
+  exit 1
+fi
 df -h "$ENV_ROOT" | tail -n1
 
 if ! command -v uv >/dev/null; then
@@ -66,6 +75,10 @@ make_env() {
     12.*) uv pip install "nvidia-cuda-nvcc-cu12==${tcuda}.*" ;;
     *)    echo "WARNING: torch CUDA '$tcuda' unrecognized; nvcc not installed" >&2 ;;
   esac
+  if ! python -c 'import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)'; then
+    echo "ERROR: torch $(python -c 'import torch; print(torch.__version__)') cannot use the GPU" >&2
+    exit 1
+  fi
   python env/check_env.py --framework "$name"
   deactivate
 }
