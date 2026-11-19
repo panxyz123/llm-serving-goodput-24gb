@@ -3,7 +3,18 @@
 # They pin different torch builds, so each framework gets its own venv.
 #
 # Usage: bash env/setup.sh [sglang|vllm|all]   (default: all)
+#
+# Venvs, the uv cache and the model cache live under ENV_ROOT, not in the
+# repo: on DSMLP the home quota is too small for them, so they go on the
+# pod-local disk and are rebuilt after a pod restart. Code and results stay
+# in the repo. Override per machine, e.g. ENV_ROOT=/content/llm-serving on Colab.
 set -euo pipefail
+
+ENV_ROOT="${ENV_ROOT:-/tmp/llm-serving}"
+export UV_CACHE_DIR="$ENV_ROOT/uv-cache"
+# Cache and venvs share one filesystem, so uv can hardlink instead of copy.
+export UV_LINK_MODE=hardlink
+mkdir -p "$ENV_ROOT"
 
 SGLANG_VERSION="0.5.23"
 VLLM_VERSION="0.34.0"
@@ -26,6 +37,7 @@ if ! command -v nvidia-smi >/dev/null; then
   exit 1
 fi
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+df -h "$ENV_ROOT" | tail -n1
 
 if ! command -v uv >/dev/null; then
   echo "Installing uv (user-local)..."
@@ -35,7 +47,7 @@ fi
 
 make_env() {
   local name="$1" spec="$2"
-  local venv=".venv-$name"
+  local venv="$ENV_ROOT/venv-$name"
   echo "=== $name: $spec -> $venv ==="
   uv venv --python "$PYTHON_VERSION" "$venv"
   # shellcheck disable=SC1091
@@ -52,3 +64,5 @@ case "$TARGET" in
           make_env vllm   "vllm==$VLLM_VERSION" ;;
   *) echo "Usage: $0 [sglang|vllm|all]" >&2; exit 2 ;;
 esac
+
+echo "Done. Activate with: source env/activate.sh <sglang|vllm>"
