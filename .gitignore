@@ -1,0 +1,11 @@
+# environments
+.venv*/
+__pycache__/
+*.pyc
+
+# large or machine-local artifacts
+logs/
+results/raw/
+models/
+*.safetensors
+*.bin
