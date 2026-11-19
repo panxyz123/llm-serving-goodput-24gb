@@ -9,3 +9,6 @@ results/raw/
 models/
 *.safetensors
 *.bin
+
+# generated prompt sets (rebuilt deterministically by data/prepare_dataset.py)
+data/*.jsonl

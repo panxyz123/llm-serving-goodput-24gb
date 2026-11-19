@@ -1,0 +1,15 @@
+# Minutes-long end-to-end check of the sweep pipeline. Not for results.
+model: Qwen/Qwen3-0.6B
+dataset: {kind: synthetic, input_len: 512, output_len: 64, num_prompts: 20, seed: 0}
+request_rates: [2, inf]
+repeats: 1
+warmup_requests: 2
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+variants:
+  - {name: default, framework: sglang, server_args: []}
+  - {name: default, framework: vllm, server_args: []}
+output_csv: results/smoke/runs.csv
+raw_dir: results/raw/smoke

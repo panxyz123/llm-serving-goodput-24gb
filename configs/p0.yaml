@@ -1,0 +1,45 @@
+# P0 baseline sweep. One server per variant; inside it, every request rate
+# is run `repeats` times. Rows already in the results CSV are skipped, so an
+# interrupted sweep resumes where it stopped.
+
+# Model under test. TODO: confirm the P0 model (plan: 1B to 3B on 24 GB).
+model: Qwen/Qwen3-1.7B
+
+dataset:
+  kind: synthetic          # random-token prompts; real RAG data comes later
+  input_len: 2048          # RAG-like: long context
+  output_len: 256
+  num_prompts: 200
+  seed: 0
+
+# Poisson arrival rate in requests/s. "inf" sends every request at t=0.
+request_rates: [1, 2, 4, 8, 16, inf]
+repeats: 3
+warmup_requests: 10
+
+# SLO tiers (see README). A request meets a tier if TTFT and TPOT are both
+# within the limits; goodput needs >= attainment_target of requests to meet it.
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99   # p99
+
+# Server variants. server_args are passed to the framework unchanged; check
+# flag names against the pinned version before adding more.
+variants:
+  - name: default
+    framework: sglang
+    server_args: []
+  - name: default
+    framework: vllm
+    server_args: []
+  # Chunked prefill sweep (enable after the default runs work):
+  # - name: chunk-2048
+  #   framework: sglang
+  #   server_args: [--chunked-prefill-size, "2048"]
+  # - name: no-chunk
+  #   framework: sglang
+  #   server_args: [--chunked-prefill-size, "-1"]
+
+output_csv: results/p0/runs.csv
+raw_dir: results/raw/p0
