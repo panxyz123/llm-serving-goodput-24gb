@@ -53,6 +53,19 @@ make_env() {
   # shellcheck disable=SC1091
   source "$venv/bin/activate"
   uv pip install --prerelease=allow "$spec" pyyaml requests
+  # The image's system CUDA can be too old (DSMLP ships 12.0; Blackwell sm_120
+  # needs >= 12.8, DeepGEMM's JIT needs nvcc >= 12.9). Install an nvcc that
+  # matches torch's CUDA into the venv; activate.sh points CUDA_HOME at it.
+  local tcuda
+  tcuda="$(python -c 'import torch; print(torch.version.cuda or "")')"
+  case "$tcuda" in
+    # nvvm and crt are separate wheels; other deps can pull newer ones
+    # (seen: 13.5), whose PTX the 13.0 ptxas rejects. Pin all three together.
+    13.*) uv pip install "nvidia-cuda-nvcc==${tcuda}.*" \
+            "nvidia-nvvm==${tcuda}.*" "nvidia-cuda-crt==${tcuda}.*" ;;
+    12.*) uv pip install "nvidia-cuda-nvcc-cu12==${tcuda}.*" ;;
+    *)    echo "WARNING: torch CUDA '$tcuda' unrecognized; nvcc not installed" >&2 ;;
+  esac
   python env/check_env.py --framework "$name"
   deactivate
 }
