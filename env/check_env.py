@@ -31,7 +31,10 @@ def nvidia_smi():
     gpus = []
     for line in out:
         name, mem, driver = [x.strip() for x in line.split(",")]
-        gpus.append({"name": name, "memory_mib": int(mem), "driver": driver})
+        # Containers (e.g. DSMLP) may hide some fields as
+        # "[Insufficient Permissions]"; torch_info() still reports memory.
+        mem_mib = int(mem) if mem.isdigit() else None
+        gpus.append({"name": name, "memory_mib": mem_mib, "driver": driver})
     return gpus
 
 
