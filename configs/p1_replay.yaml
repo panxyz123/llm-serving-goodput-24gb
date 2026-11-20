@@ -1,0 +1,33 @@
+# P1 attribution run: AWQ's replies average ~25% more tokens than bf16's
+# (1k quality pass), so its natural-length goodput mixes serving speed with
+# verbosity. Here AWQ is forced to produce exactly bf16's per-prompt output
+# lengths (recorded in bf16's quality run), on the same 200 prompts as
+# configs/p1.yaml. Then:
+#   bf16 natural vs AWQ replay   -> serving-speed effect of quantization
+#   AWQ replay vs AWQ natural    -> effect of AWQ's longer replies
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: 200
+  seed: 0
+  output_len: 512        # overwritten per prompt by lengths_from
+  lengths_from: results/raw/quality/NVIDIA_RTX_PRO_6000_Blackwell_Max-Q_Workstation_Edition__sglang__bf16__Qwen_Qwen3-4B__hotpotqa-ar1_validation_Qwen_Qwen3-4B_out512_n1000_s0.jsonl
+ignore_eos: true         # exactly the replayed lengths
+
+request_rates: [0.5, 1, 2, 3, 4, 6, 8]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - {name: awq-replay-bf16, framework: sglang, model: Qwen/Qwen3-4B-AWQ, server_args: []}
+
+output_csv: results/p1_replay/runs.csv
+raw_dir: results/raw/p1_replay
