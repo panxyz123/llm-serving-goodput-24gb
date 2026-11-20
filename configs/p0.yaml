@@ -2,8 +2,8 @@
 # is run `repeats` times. Rows already in the results CSV are skipped, so an
 # interrupted sweep resumes where it stopped.
 
-# Model under test. TODO: confirm the P0 model (plan: 1B to 3B on 24 GB).
-model: Qwen/Qwen3-1.7B
+# Model under test: Qwen3-4B (~8 GB bf16 weights leave ~14 GB for KV; Qwen3-0.6B is its draft for P2).
+model: Qwen/Qwen3-4B
 
 dataset:
   kind: synthetic          # random-token prompts; real RAG data comes later
