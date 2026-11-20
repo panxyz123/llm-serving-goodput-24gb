@@ -12,3 +12,6 @@ models/
 
 # generated prompt sets (rebuilt deterministically by data/prepare_dataset.py)
 data/*.jsonl
+
+# Jupyter autosave copies (DSMLP JupyterLab)
+.ipynb_checkpoints/

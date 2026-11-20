@@ -1,0 +1,30 @@
+# Answer quality on HotpotQA (distractor, full validation set). Used for the
+# P1 quantization bar; the same prompts (subsampled) become the RAG workload.
+
+model: Qwen/Qwen3-4B   # also builds the prompts (chat template, tokenizer)
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: null      # null = all 7,405 questions
+  seed: 0
+  output_len: 32
+
+eval:
+  max_tokens: 32         # answers are short; truncations are counted
+  concurrency: 64
+
+# Production bar: quantized output must recover >= 99% of the baseline's F1
+# (the bar MLPerf Inference and Red Hat's published quantized models use),
+# judged on the lower end of a paired bootstrap 95% CI.
+baseline_variant: bf16
+recovery_target: 0.99
+
+variants:
+  - {name: bf16, framework: sglang, server_args: []}
+  # P1 candidates: uncomment once the checkpoints are chosen.
+  # - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
+  # - {name: awq, framework: sglang, model: Qwen/Qwen3-4B-AWQ, server_args: []}
+
+output_dir: results/quality
+raw_dir: results/raw/quality

@@ -61,7 +61,7 @@ make_env() {
   uv venv --python "$PYTHON_VERSION" "$venv"
   # shellcheck disable=SC1091
   source "$venv/bin/activate"
-  uv pip install --prerelease=allow "$spec" pyyaml requests aiohttp numpy
+  uv pip install --prerelease=allow "$spec" pyyaml requests aiohttp numpy datasets
   # The image's system CUDA can be too old (DSMLP ships 12.0; Blackwell sm_120
   # needs >= 12.8, DeepGEMM's JIT needs nvcc >= 12.9). Install an nvcc that
   # matches torch's CUDA into the venv; activate.sh points CUDA_HOME at it.
