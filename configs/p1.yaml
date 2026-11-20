@@ -1,0 +1,40 @@
+# P1 serving sweep: weight quantization as a memory-budget lever, on real
+# RAG prompts (HotpotQA, same prompts and reply format as configs/quality.yaml;
+# the 200 prompts here are the first 200 of the quality set).
+#
+# Main results use natural output lengths (ignore_eos: false): each variant's
+# own verbosity is part of its serving cost. If a variant's mean output length
+# differs from bf16's by more than ~5%, rerun it on bf16's replayed lengths
+# (dataset.lengths_from + ignore_eos: true, separate output_csv) to split the
+# goodput change into serving speed vs. output length.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: 200
+  seed: 0
+  output_len: 512        # cap
+ignore_eos: false
+
+# Real prompts and short natural replies shift the knee from P0's ~1.5-2
+# req/s; this grid is wide on purpose and gets refined after the first pass.
+request_rates: [0.5, 1, 2, 3, 4, 6, 8]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+# Framework-default memory split: whatever the smaller weights free goes to KV.
+variants:
+  - {name: bf16, framework: sglang, server_args: []}
+  - {name: awq, framework: sglang, model: Qwen/Qwen3-4B-AWQ, server_args: []}
+  # FP8 last: SGLang's FP8 path on Ampere (A30, no FP8 tensor cores) is unverified
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
+
+output_csv: results/p1/runs.csv
+raw_dir: results/raw/p1

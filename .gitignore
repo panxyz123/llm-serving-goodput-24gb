@@ -5,7 +5,6 @@ __pycache__/
 
 # large or machine-local artifacts
 logs/
-results/raw/
 models/
 *.safetensors
 *.bin

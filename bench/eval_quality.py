@@ -1,18 +1,26 @@
-"""Answer quality of each server variant on HotpotQA (EM/F1).
+"""Answer and citation quality of each server variant on HotpotQA.
+
+The model replies "Answer: ... / Reason: ... [n]" (data/prepare_dataset.py),
+the same format used as the serving workload, so quality is measured on what
+would actually be served. From each reply:
+
+  answer    the "Answer:" line, scored with the official HotpotQA metric
+            (normalized exact match and token F1; yes/no only match exactly)
+  citations the [n] document numbers, scored against the documents holding
+            the gold supporting facts (precision, recall, F1)
+  format    whether the reply followed the format at all
 
 Runs at bounded concurrency (not a latency test): greedy decoding, natural
-end of sequence (no ignore_eos), short max_tokens. Scoring follows the
-official HotpotQA answer metric (normalized exact match and token F1, with
-yes/no/noanswer only matching exactly).
+end of sequence, max_tokens as a cap. Each reply's output length is kept,
+so the bf16 run also supplies the lengths for replayed sweeps.
 
     source env/activate.sh sglang
     python data/prepare_dataset.py --config configs/quality.yaml
     python bench/eval_quality.py --config configs/quality.yaml --framework sglang
 
-One summary row per (GPU, framework, variant, model) goes to
-results/quality/summary.csv; already-scored keys are skipped. Per-question
-records go to results/raw/quality/ for paired comparison
-(analysis/compare_quality.py).
+One summary row per (GPU, framework, variant, model, dataset) goes to
+<output_dir>/summary.csv; already-scored keys are skipped. Per-question
+records go to raw_dir for paired comparison (analysis/compare_quality.py).
 """
 import argparse
 import asyncio
@@ -26,6 +34,7 @@ from collections import Counter
 from pathlib import Path
 
 import aiohttp
+import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -61,11 +70,34 @@ def f1(pred, gold):
     return 2 * prec * rec / (prec + rec)
 
 
-def clean_prediction(text):
-    """First non-empty line, minus an 'Answer:' prefix."""
-    lines = [l.strip() for l in text.strip().splitlines() if l.strip()]
-    first = lines[0] if lines else ""
-    return re.sub(r"^(final\s+)?answer\s*[:：]\s*", "", first, flags=re.I)
+# --- parsing the reply --------------------------------------------------------
+
+ANSWER_RE = re.compile(r"^\s*answer\s*[:：]\s*(.*)$", re.I | re.M)
+REASON_RE = re.compile(r"^\s*reason\s*[:：]\s*(.*)", re.I | re.M | re.S)
+
+
+def parse_reply(text):
+    """-> (answer, reason, format_ok). Without an 'Answer:' line the first
+    non-empty line is taken as the answer and the reply counts as off-format."""
+    m = ANSWER_RE.search(text)
+    r = REASON_RE.search(text)
+    if m:
+        answer, ok = m.group(1).strip(), r is not None
+    else:
+        lines = [l.strip() for l in text.splitlines() if l.strip()]
+        answer, ok = (lines[0] if lines else ""), False
+    reason = r.group(1).strip() if r else text
+    return answer, reason, ok
+
+
+def citation_scores(reason, gold_docs, num_docs=10):
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", reason) if 1 <= int(n) <= num_docs}
+    gold = set(gold_docs)
+    hit = len(cited & gold)
+    prec = hit / len(cited) if cited else 0.0
+    rec = hit / len(gold) if gold else 0.0
+    f = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+    return prec, rec, f, sorted(cited)
 
 
 # --- generation ---------------------------------------------------------------
@@ -80,8 +112,9 @@ async def generate_all(url, model, items, max_tokens, concurrency):
             payload = {"model": model, "prompt": item["prompt"],
                        "max_tokens": max_tokens, "temperature": 0}
             rec = {"id": item["id"], "source_id": item.get("source_id"),
-                   "answer": item["answer"], "raw": None, "pred": "",
-                   "finish_reason": None, "error": None}
+                   "answer": item["answer"], "gold_docs": item.get("gold_docs", []),
+                   "raw": None, "pred": "", "cited": [], "format_ok": False,
+                   "output_tokens": None, "finish_reason": None, "error": None}
             try:
                 async with session.post(f"{url}/v1/completions", json=payload) as r:
                     body = await r.json()
@@ -91,11 +124,15 @@ async def generate_all(url, model, items, max_tokens, concurrency):
                         choice = body["choices"][0]
                         rec["raw"] = choice["text"]
                         rec["finish_reason"] = choice.get("finish_reason")
-                        rec["pred"] = clean_prediction(choice["text"])
+                        rec["output_tokens"] = (body.get("usage") or {}).get("completion_tokens")
             except Exception as e:  # scored as wrong, run continues
                 rec["error"] = f"{type(e).__name__}: {e}"[:200]
-            rec["em"] = exact_match(rec["pred"], rec["answer"])
-            rec["f1"] = f1(rec["pred"], rec["answer"])
+            answer, reason, ok = parse_reply(rec["raw"] or "")
+            rec["pred"], rec["format_ok"] = answer, ok
+            rec["em"] = exact_match(answer, rec["answer"])
+            rec["f1"] = f1(answer, rec["answer"])
+            (rec["cite_p"], rec["cite_r"], rec["cite_f1"],
+             rec["cited"]) = citation_scores(reason, rec["gold_docs"])
             out.append(rec)
 
     async with aiohttp.ClientSession(timeout=timeout) as s:
@@ -103,8 +140,12 @@ async def generate_all(url, model, items, max_tokens, concurrency):
     return sorted(out, key=lambda r: r["id"])
 
 
-def quality_key(env, framework, var, model):
-    return f"{env['gpu']}|{framework}|{var['name']}|{model}"
+def quality_key(env, framework, var, model, dataset):
+    return f"{env['gpu']}|{framework}|{var['name']}|{model}|{dataset}"
+
+
+def raw_name(key):
+    return key.replace("|", "__").replace(" ", "_").replace("/", "_").removesuffix(".jsonl")
 
 
 def main():
@@ -130,7 +171,7 @@ def main():
 
     for var in [v for v in cfg["variants"] if v["framework"] == args.framework]:
         model = var.get("model", cfg["model"])  # P1: quantized checkpoints
-        key = quality_key(env, args.framework, var, model)
+        key = quality_key(env, args.framework, var, model, data_file.name)
         if key in done:
             print(f"[{var['name']}] already scored, skipping")
             continue
@@ -141,6 +182,8 @@ def main():
                                             ev["concurrency"]))
             wall = time.perf_counter() - t0
         n = len(recs)
+        outs = [r["output_tokens"] for r in recs if r["output_tokens"]]
+        mean = lambda k: round(sum(r[k] for r in recs) / n, 4)  # noqa: E731
         row = {
             "quality_key": key,
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -149,18 +192,22 @@ def main():
             "dataset": data_file.name, **env, "num_questions": n,
             "num_errors": sum(1 for r in recs if r["error"]),
             "num_truncated": sum(1 for r in recs if r["finish_reason"] == "length"),
-            "em": round(sum(r["em"] for r in recs) / n, 4),
-            "f1": round(sum(r["f1"] for r in recs) / n, 4),
+            "format_ok": mean("format_ok"),
+            "em": mean("em"), "f1": mean("f1"),
+            "cite_p": mean("cite_p"), "cite_r": mean("cite_r"), "cite_f1": mean("cite_f1"),
+            "output_tokens_mean": round(float(np.mean(outs)), 1) if outs else None,
+            "output_tokens_p95": float(np.percentile(outs, 95)) if outs else None,
             "wall_s": round(wall, 1),
         }
         append_row(out_csv, row)
-        safe = key.replace("|", "__").replace(" ", "_").replace("/", "_")
-        with open(raw_dir / f"{safe}.jsonl", "w") as f:
+        with open(raw_dir / f"{raw_name(key)}.jsonl", "w") as f:
             for r in recs:
                 f.write(json.dumps(r) + "\n")
-        print(f"[{var['name']}] {model}: EM={row['em']} F1={row['f1']} "
-              f"errors={row['num_errors']} truncated={row['num_truncated']} "
-              f"({wall:.0f}s)")
+        print(f"[{var['name']}] {model}: F1={row['f1']} EM={row['em']} "
+              f"cite_F1={row['cite_f1']} format_ok={row['format_ok']} "
+              f"out_tokens mean/p95={row['output_tokens_mean']}/{row['output_tokens_p95']} "
+              f"truncated={row['num_truncated']} errors={row['num_errors']} ({wall:.0f}s)")
+        print(f"  raw: {raw_dir / (raw_name(key) + '.jsonl')}")
 
 
 if __name__ == "__main__":

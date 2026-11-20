@@ -19,6 +19,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -98,6 +99,8 @@ def main():
     raw_dir = Path(cfg["raw_dir"])
     raw_dir.mkdir(parents=True, exist_ok=True)
     done = done_keys(csv_path)
+    # P0: fixed lengths (True). P1 main results: natural end (False).
+    ignore_eos = cfg.get("ignore_eos", True)
     rates = [math.inf if str(r) == "inf" else float(r)
              for r in cfg["request_rates"]]
 
@@ -107,16 +110,19 @@ def main():
         if not todo:
             print(f"[{var['name']}] all runs done, skipping")
             continue
-        with serve(args.framework, cfg["model"], args.port,
+        model = var.get("model", cfg["model"])  # P1: quantized checkpoints
+        with serve(args.framework, model, args.port,
                    var.get("server_args", [])) as url:
             for rate, rep in todo:
                 key = run_key(env, args.framework, var, rate, rep)
                 print(f"run {key}")
                 warm = items[:cfg["warmup_requests"]]
-                asyncio.run(run_load(url, cfg["model"], warm, math.inf, seed=0))
+                asyncio.run(run_load(url, model, warm, math.inf, seed=0,
+                                     ignore_eos=ignore_eos))
                 with Scraper(url) as sc:
                     recs, wall = asyncio.run(
-                        run_load(url, cfg["model"], items, rate, seed=1000 + rep))
+                        run_load(url, model, items, rate, seed=1000 + rep,
+                                 ignore_eos=ignore_eos))
                 summ = summarize(recs, wall, cfg["slo_tiers"])
                 metrics = sc.summary()
                 row = {
@@ -124,10 +130,15 @@ def main():
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
                     "framework": args.framework, "variant": var["name"],
                     "server_args": " ".join(var.get("server_args", [])),
-                    "model": cfg["model"], "dataset": data_file.name,
+                    "model": model, "dataset": data_file.name,
                     "request_rate": rate, "repeat": rep, **env, **summ,
                     "metrics_json": json.dumps(metrics, sort_keys=True),
                 }
+                if "ignore_eos" in cfg:  # new columns only for configs that set it
+                    outs = [r["output_tokens"] for r in recs if r["output_tokens"]]
+                    row["ignore_eos"] = ignore_eos
+                    row["output_tokens_mean"] = round(float(np.mean(outs)), 1) if outs else None
+                    row["output_tokens_p95"] = float(np.percentile(outs, 95)) if outs else None
                 append_row(csv_path, row)
                 with open(raw_dir / f"{key.replace('|', '__').replace(' ', '_')}.jsonl", "w") as f:
                     for r in recs:

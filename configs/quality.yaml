@@ -1,20 +1,21 @@
-# Answer quality on HotpotQA (distractor, full validation set). Used for the
-# P1 quantization bar; the same prompts (subsampled) become the RAG workload.
+# P1 quality gate on HotpotQA (distractor). The reply format, a short answer
+# plus a cited reason, is the same as in the P1 serving workload
+# (configs/p1.yaml), so quality is measured on what would be served.
 
 model: Qwen/Qwen3-4B   # also builds the prompts (chat template, tokenizer)
 
 dataset:
   kind: hotpotqa
   split: validation
-  num_prompts: null      # null = all 7,405 questions
+  num_prompts: 1000      # first pass; null = all 7,405 questions (final numbers)
   seed: 0
-  output_len: 32
+  output_len: 512        # cap only: generation ends naturally
 
 eval:
-  max_tokens: 32         # answers are short; truncations are counted
+  max_tokens: 512
   concurrency: 64
 
-# Production bar: quantized output must recover >= 99% of the baseline's F1
+# Production bar: quantized answers must recover >= 99% of the baseline's F1
 # (the bar MLPerf Inference and Red Hat's published quantized models use),
 # judged on the lower end of a paired bootstrap 95% CI.
 baseline_variant: bf16
@@ -22,9 +23,10 @@ recovery_target: 0.99
 
 variants:
   - {name: bf16, framework: sglang, server_args: []}
-  # P1 candidates: uncomment once the checkpoints are chosen.
-  # - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
-  # - {name: awq, framework: sglang, model: Qwen/Qwen3-4B-AWQ, server_args: []}
+  # P1 candidates (official Qwen checkpoints)
+  - {name: awq, framework: sglang, model: Qwen/Qwen3-4B-AWQ, server_args: []}
+  # FP8 last: SGLang's FP8 path on Ampere (A30, no FP8 tensor cores) is unverified
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
 
 output_dir: results/quality
 raw_dir: results/raw/quality

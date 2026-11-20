@@ -18,11 +18,13 @@ import aiohttp
 import numpy as np
 
 
-async def _one(session, url, model, item, out):
+async def _one(session, url, model, item, out, ignore_eos):
     payload = {
         "model": model, "prompt": item["prompt"],
         "max_tokens": item["output_len"], "temperature": 0,
-        "ignore_eos": True,  # fixed output length, comparable across runs
+        # True: exactly output_len tokens (fixed or replayed lengths).
+        # False: natural end of sequence, output_len is only a cap.
+        "ignore_eos": ignore_eos,
         "stream": True, "stream_options": {"include_usage": True},
     }
     rec = {"id": item["id"], "ok": False, "ttft_s": None, "tpot_s": None,
@@ -65,7 +67,7 @@ async def _one(session, url, model, item, out):
     out.append(rec)
 
 
-async def run_load(url, model, items, rate, seed):
+async def run_load(url, model, items, rate, seed, ignore_eos=True):
     """Send items at Poisson `rate` req/s (math.inf = all at once).
     Returns (records, wall_seconds)."""
     rng = np.random.default_rng(seed)
@@ -76,7 +78,7 @@ async def run_load(url, model, items, rate, seed):
         tasks = []
         t0 = time.perf_counter()
         for item in items:
-            tasks.append(asyncio.create_task(_one(s, url, model, item, out)))
+            tasks.append(asyncio.create_task(_one(s, url, model, item, out, ignore_eos)))
             if not math.isinf(rate):
                 await asyncio.sleep(rng.exponential(1.0 / rate))
         await asyncio.gather(*tasks)
