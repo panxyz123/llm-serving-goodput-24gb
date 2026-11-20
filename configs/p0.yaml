@@ -13,8 +13,11 @@ dataset:
   seed: 0
 
 # Poisson arrival rate in requests/s. "inf" sends every request at t=0.
-request_rates: [1, 2, 4, 8, 16, inf]
-repeats: 3
+# Round 1 used [1, 2, 4, 8, 16, inf] x 3 repeats: SGLang and vLLM both saturate
+# at ~2.4 req/s, so rates >= 4 only measure queue length. Round 2 refines
+# below the knee; rows from round 1 stay in the CSV and are not rerun.
+request_rates: [0.5, 1, 1.5, 2, 2.5, 3]
+repeats: 2
 warmup_requests: 10
 
 # SLO tiers (see README). A request meets a tier if TTFT and TPOT are both
@@ -27,19 +30,28 @@ attainment_target: 0.99   # p99
 # Server variants. server_args are passed to the framework unchanged; check
 # flag names against the pinned version before adding more.
 variants:
+  # 2x2 over {framework} x {KV budget}. Defaults differ: SGLang allocates
+  # 63,178 KV tokens (8.68 GiB), vLLM 94,720 (~13 GiB). The two budget
+  # variants swap budgets so policy and budget effects can be separated.
+  # 1 token of Qwen3-4B KV = 36 layers x 8 KV heads x 128 x 2 (K,V) x 2 B = 147,456 B.
+  # Skipped for now (OOM risk, time). Fills the SGLang x 95k cell if needed:
+  # - name: kv-95k
+  #   framework: sglang
+  #   # weights ~7.5 GiB + KV ~13 GiB = 0.87 of 23.6 GiB; lower if it OOMs
+  #   server_args: [--mem-fraction-static, "0.87", --max-total-tokens, "94720"]
   - name: default
     framework: sglang
     server_args: []
+  - name: kv-63k
+    framework: vllm
+    server_args: [--kv-cache-memory-bytes, "9316000000"]  # 63,178 x 147,456 B
   - name: default
     framework: vllm
     server_args: []
-  # Chunked prefill sweep (enable after the default runs work):
+  # Chunked prefill sweep (later):
   # - name: chunk-2048
   #   framework: sglang
   #   server_args: [--chunked-prefill-size, "2048"]
-  # - name: no-chunk
-  #   framework: sglang
-  #   server_args: [--chunked-prefill-size, "-1"]
 
 output_csv: results/p0/runs.csv
 raw_dir: results/raw/p0
