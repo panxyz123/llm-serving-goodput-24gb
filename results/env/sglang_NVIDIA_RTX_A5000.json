@@ -1,0 +1,18 @@
+{
+  "timestamp": "2026-11-19T22:29:08+00:00",
+  "host": "dsmlp-jupyter-yup031",
+  "python": "3.12.16",
+  "glibc": "2.35",
+  "framework": "sglang",
+  "framework_version": "0.5.23",
+  "gpus": [
+    {
+      "name": "NVIDIA RTX A5000",
+      "memory_mib": 24564,
+      "driver": "535.161.08"
+    }
+  ],
+  "torch": "2.14.1+cpu",
+  "torch_cuda": null,
+  "cuda_available": false
+}

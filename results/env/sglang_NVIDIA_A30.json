@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-11-19T22:44:28+00:00",
+  "host": "dsmlp-jupyter-yup031",
+  "python": "3.12.16",
+  "glibc": "2.35",
+  "framework": "sglang",
+  "framework_version": "0.5.23",
+  "gpus": [
+    {
+      "name": "NVIDIA A30",
+      "memory_mib": 24576,
+      "driver": "580.126.20"
+    }
+  ],
+  "torch": "2.14.1+cu130",
+  "torch_cuda": "13.0",
+  "cuda_available": true,
+  "compute_capability": "8.0",
+  "gpu_free_gib": 23.14,
+  "gpu_total_gib": 23.6
+}
