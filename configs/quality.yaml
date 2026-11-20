@@ -7,7 +7,7 @@ model: Qwen/Qwen3-4B   # also builds the prompts (chat template, tokenizer)
 dataset:
   kind: hotpotqa
   split: validation
-  num_prompts: 1000      # first pass; null = all 7,405 questions (final numbers)
+  num_prompts: null      # all 7,405 questions; the 1,000-question first pass stays in results/quality
   seed: 0
   output_len: 512        # cap only: generation ends naturally
 
@@ -20,6 +20,7 @@ eval:
 # judged on the lower end of a paired bootstrap 95% CI.
 baseline_variant: bf16
 recovery_target: 0.99
+citation_bar: false     # citation-F1 recovery is reported with a CI; set true to make it part of the bar
 
 variants:
   - {name: bf16, framework: sglang, server_args: []}
