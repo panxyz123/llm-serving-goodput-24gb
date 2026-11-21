@@ -1,0 +1,57 @@
+# P2 speculative decoding, SGLang, same 200 HotpotQA prompts and natural reply
+# lengths as configs/p1.yaml, so the bf16 rows of results/p1 are the
+# no-speculation baseline (same GPU, same workload).
+#
+# Every method costs memory the target's KV would otherwise get, so each
+# variant's KV pool size is part of the result (server log:
+# max_total_num_tokens), next to acceptance length and goodput.
+#   ngram       no extra weights; drafts from tokens already in the context,
+#               a good fit for RAG replies that copy from documents
+#   standalone  Qwen3-0.6B draft: ~1.2 GB weights plus its own KV
+#   eagle3      small EAGLE-3 head trained for Qwen3-4B (third-party,
+#               CC BY-NC-SA: research use only)
+#
+# Flags follow the SGLang docs; check each against the pinned 0.5.23
+# (`python -m sglang.launch_server --help | grep speculative`) before the
+# first run. Overlap scheduling (default) needs topk 1.
+# Greedy speculative decoding is lossless, so quality is spot-checked
+# (reply equality with bf16 on the quality prompts), not re-gated.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: 200
+  seed: 0
+  output_len: 512
+ignore_eos: false
+
+request_rates: [0.5, 1, 2, 3, 4, 6, 8]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - name: ngram
+    framework: sglang
+    server_args: [--speculative-algorithm, NGRAM]
+  - name: standalone-0.6b
+    framework: sglang
+    server_args: [--speculative-algorithm, STANDALONE,
+                  --speculative-draft-model-path, Qwen/Qwen3-0.6B,
+                  --speculative-num-steps, "3", --speculative-eagle-topk, "1",
+                  --speculative-num-draft-tokens, "4"]
+  - name: eagle3
+    framework: sglang
+    server_args: [--speculative-algorithm, EAGLE3,
+                  --speculative-draft-model-path, WhiFlash/Qwen3-4B-EAGLE3,
+                  --speculative-num-steps, "3", --speculative-eagle-topk, "1",
+                  --speculative-num-draft-tokens, "4"]
+
+output_csv: results/p2/runs.csv
+raw_dir: results/raw/p2

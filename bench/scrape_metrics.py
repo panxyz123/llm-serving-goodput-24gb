@@ -14,7 +14,7 @@ import requests
 
 KEYWORDS = re.compile(r"(cache_usage|token_usage|kv_cache|num_running|"
                       r"num_requests_running|num_queue|waiting|preempt|"
-                      r"retract)", re.I)
+                      r"retract|spec|accept|draft)", re.I)  # spec*: P2 acceptance metrics
 SAMPLE = re.compile(r"^([a-zA-Z_:][\w:]*)(\{[^}]*\})?\s+([-+0-9.eEinfNa]+)")
 
 
