@@ -1,0 +1,43 @@
+# P2 pilot on PRO 6000: acceptance length and launch check only.
+# Goodput numbers here are not comparable with A30 results.
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: 200
+  seed: 0
+  output_len: 512
+ignore_eos: false
+
+request_rates: [0.5, 1]
+repeats: 1
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - name: bf16
+    framework: sglang
+    server_args: []
+  - name: ngram
+    framework: sglang
+    server_args: [--speculative-algorithm, NGRAM]
+  - name: standalone-0.6b
+    framework: sglang
+    server_args: [--speculative-algorithm, STANDALONE,
+                  --speculative-draft-model-path, Qwen/Qwen3-0.6B,
+                  --speculative-num-steps, "3", --speculative-eagle-topk, "1",
+                  --speculative-num-draft-tokens, "4"]
+  - name: eagle3
+    framework: sglang
+    server_args: [--speculative-algorithm, EAGLE3,
+                  --speculative-draft-model-path, WhiFlash/Qwen3-4B-EAGLE3,
+                  --speculative-num-steps, "3", --speculative-eagle-topk, "1",
+                  --speculative-num-draft-tokens, "4"]
+
+output_csv: results/p2_pilot/runs.csv
+raw_dir: results/raw/p2_pilot
