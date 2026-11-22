@@ -1,0 +1,43 @@
+# P2 losslessness spot-check: greedy speculative decoding should not change
+# replies. Same 1,000 HotpotQA questions, prompts and eval settings as the
+# first quality pass, so the bf16 run already in results/quality is the
+# baseline (skipped here, resumed by key).
+#
+# bf16-rerun measures the noise floor: at concurrency 64 batch composition
+# differs between runs, so even bf16 vs bf16 is not always token-identical.
+# A method is lossless in practice if its identity rate with bf16 matches
+# bf16-rerun's and its F1 recovery CI covers 1.
+#
+# Compare: python analysis/compare_quality.py --config configs/quality_spec.yaml
+#          python analysis/spec_identity.py --config configs/quality_spec.yaml
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: 1000
+  seed: 0
+  output_len: 512
+
+eval:
+  max_tokens: 512
+  concurrency: 64
+
+baseline_variant: bf16
+recovery_target: 0.99
+citation_bar: false
+
+variants:
+  - {name: bf16, framework: sglang, server_args: []}
+  - {name: bf16-rerun, framework: sglang, server_args: []}
+  - {name: ngram, framework: sglang, server_args: [--speculative-algorithm, NGRAM]}
+  - name: eagle3
+    framework: sglang
+    server_args: [--speculative-algorithm, EAGLE3,
+                  --speculative-draft-model-path, WhiFlash/Qwen3-4B-EAGLE3,
+                  --speculative-num-steps, "3", --speculative-eagle-topk, "1",
+                  --speculative-num-draft-tokens, "4"]
+
+output_dir: results/quality
+raw_dir: results/raw/quality
