@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import requests
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -48,6 +49,31 @@ def load_env_record(framework):
         "torch_cuda": rec.get("torch_cuda"),
         "framework_version": rec.get("framework_version"),
     }
+
+
+def reset_caches(url, framework):
+    """Clear state carried over from earlier requests before each measured run.
+
+    The warmup and every earlier run reuse the same prompts, so without this a
+    run would hit the prefix (radix) cache for prompts it has already seen,
+    and NGRAM speculation would draft from replies already generated for the
+    same prompts. SGLang's /flush_cache resets the radix cache and the
+    speculative worker's cache, including the NGRAM corpus (checked in
+    0.5.23: Scheduler.flush_cache -> draft_worker.clear_cache_pool). vLLM's
+    /reset_prefix_cache exists only with VLLM_SERVER_DEV_MODE=1.
+    """
+    path = "/flush_cache" if framework == "sglang" else "/reset_prefix_cache"
+    for _ in range(15):  # refused while requests are still finishing
+        try:
+            if requests.post(url + path, timeout=60).status_code == 200:
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+    msg = f"cache reset via {path} failed"
+    if framework == "sglang":
+        sys.exit(msg)
+    print(f"  warning: {msg}; prefix-cache hits from earlier runs are possible")
 
 
 def run_key(env, framework, var, rate, rep):
@@ -119,6 +145,7 @@ def main():
                 warm = items[:cfg["warmup_requests"]]
                 asyncio.run(run_load(url, model, warm, math.inf, seed=0,
                                      ignore_eos=ignore_eos))
+                reset_caches(url, args.framework)
                 with Scraper(url) as sc:
                     recs, wall = asyncio.run(
                         run_load(url, model, items, rate, seed=1000 + rep,

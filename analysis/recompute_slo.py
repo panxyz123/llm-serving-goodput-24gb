@@ -12,6 +12,9 @@ Examples:
       --tier chat:1.0:0.06 --target 0.95
   # SLO = k x unloaded p50 (lowest tested rate) of each framework/variant
   python analysis/recompute_slo.py --config configs/p0.yaml --k 2 3 5
+  # drop the requests that reused the warmup prompts (runs recorded before
+  # run_sweep.py flushed caches after warmup)
+  python analysis/recompute_slo.py --config configs/p1.yaml --exclude-warmup
 """
 import argparse
 import csv
@@ -54,6 +57,10 @@ def main():
     p.add_argument("--target", type=float, help="attainment target (default: config)")
     p.add_argument("--k", type=float, nargs="*", default=[],
                    help="also report SLO = k x unloaded p50 TTFT and TPOT")
+    p.add_argument("--exclude-warmup", action="store_true",
+                   help="drop requests whose prompt was also a warmup prompt "
+                        "(ids < warmup_requests): before the cache flush after "
+                        "warmup, they hit the prefix cache")
     args = p.parse_args()
     cfg = yaml.safe_load(open(args.config))
     target = args.target if args.target is not None else cfg["attainment_target"]
@@ -73,6 +80,8 @@ def main():
             missing += 1
             continue
         recs = [json.loads(l) for l in open(path)]
+        if args.exclude_warmup:
+            recs = [x for x in recs if x["id"] >= cfg.get("warmup_requests", 0)]
         runs[(row["gpu"], row["framework"], row["variant"])][float(row["request_rate"])].append(recs)
     if missing:
         print(f"note: {missing} CSV rows have no raw file in {cfg['raw_dir']}")

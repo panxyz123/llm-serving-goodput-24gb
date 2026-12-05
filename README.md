@@ -2,17 +2,17 @@
 
 SLO-aware LLM serving study on a single 24 GB GPU: how to split memory across model weights, draft model, KV cache and batch to maximize goodput, with SGLang and vLLM.
 
-> Status: P0 (baseline) done. P1 (weight quantization): quality gate done on all 7,405 HotpotQA validation questions; serving sweeps in progress. P2 (speculative decoding): pilot done; A30 sweeps next.
+> Status: P0 (baseline) done. P1 (weight quantization): quality gate done on all 7,405 HotpotQA validation questions; serving sweeps done on an RTX PRO 6000 Blackwell slice, A30 next. P2 (speculative decoding): pilot done; n-gram to rerun with cache isolation, then full sweeps.
 
 ## Highlights
 
-Qwen3-4B on one 24 GB GPU. Serving results: NVIDIA A30, 2,048-token prompts, 256-token outputs. Quality results: HotpotQA RAG prompts.
+Qwen3-4B on one 24 GB GPU. P0: NVIDIA A30, synthetic 2,048-token prompts, 256-token outputs. P1 and P2: HotpotQA RAG prompts, natural reply lengths, RTX PRO 6000 Blackwell 24 GB MIG slice.
 
+- **FP8 quadruples goodput and makes the strict SLO reachable.** On a Blackwell 24 GB slice, FP8 weights lift relaxed-tier goodput from 1 to 4 req/s and strict-tier goodput from 0 to 2 req/s. FP8 tensor cores halve prefill time (p99 TTFT 0.51 s to 0.23 s at 0.5 req/s), which is what the strict tier needs.
 - **KV budget, not the framework, sets goodput.** At the same KV budget (63k tokens), SGLang and vLLM reach the same goodput, 1.5 req/s. vLLM's higher default goodput comes from its 52% larger default KV pool.
 - **+52% KV tokens gives at least +33% goodput.** Raising vLLM's KV pool from 63k to 96k tokens lifts goodput from 1.5 to at least 2 req/s.
 - **The best framework depends on the SLO.** At the same 63k-token budget, under an SLO of 3x unloaded latency (TTFT <= ~0.73 s, TPOT <= 43 ms), SGLang sustains 1.5 req/s and vLLM 1 req/s: SGLang's reservation keeps TPOT flat, vLLM's optimistic admission raises it. Recomputed from per-request records, no rerun.
 - **4-bit weights keep the answers but not the citations.** On all 7,405 HotpotQA RAG questions, AWQ recovers 103% of bf16's answer F1 (95% CI 1.019 to 1.043) but only 97.7% of its citation F1 (CI 0.971 to 0.983), and writes 26% longer replies.
-- **On RAG traffic, the cheapest draft wins.** N-gram speculation (no draft weights) cuts p99 TPOT by 52% at 1 req/s with TTFT unchanged. A 0.6B draft model accepts nearly as many tokens (2.84 vs 2.97 per step) but cuts TPOT by only 7% and raises p99 TTFT by 84%.
 - **The concurrency cap follows from memory arithmetic.** SGLang's 8.68 GiB KV pool holds 63,178 tokens, 27 requests of 2,304 tokens; the server ran at most 26 at once.
 
 ## Question
@@ -72,19 +72,46 @@ HotpotQA distractor setting (each question with 2 gold and 8 retrieved distracto
 - Citations are scored against HotpotQA's gold supporting paragraphs, so reason quality is measured without an LLM judge. Format compliance is 99.99% or higher for all variants; 6 of 7,405 bf16 replies hit the 512-token cap.
 - Run on an RTX PRO 6000 Blackwell MIG slice, which has FP8 tensor cores; on A30, FP8 most likely runs weight-only, closer to bf16, so the FP8 numbers here are conservative. A 1,000-question subset gave the same picture (bf16 F1 0.569).
 
+## P1 results: serving on a Blackwell slice
+
+SGLang, 200 HotpotQA prompts (mean 1,479 tokens), natural reply lengths, 2 repeats per rate, RTX PRO 6000 Blackwell 1g.24gb MIG slice. A rate counts toward goodput if mean attainment over the repeats is at least 99%. Requests that reused a warmup prompt are excluded (`recompute_slo.py --exclude-warmup`); the goodput values do not change.
+
+| Variant | Weights read per decode step | Relaxed goodput | Strict goodput | p99 TTFT, 0.5 req/s | p99 TPOT, 0.5 req/s |
+| --- | --- | --- | --- | --- | --- |
+| bf16 | ~8 GB | 1 req/s | 0 | 0.51 s | 41 to 59 ms |
+| AWQ 4-bit | ~2 GB | 3 req/s | 0.5 req/s | 0.37 s | 18 to 23 ms |
+| FP8 | ~4 GB | 4 req/s | 2 req/s | 0.22 to 0.24 s | 22 to 25 ms |
+
+- **Decode follows bytes read.** Both quantized variants cut TPOT by about 2.5x: decode is bandwidth bound, and the slice's bandwidth is a fraction of the full GPU's.
+- **Prefill follows tensor-core precision.** Only FP8 halves TTFT: its matmuls run on FP8 tensor cores at twice the bf16 rate, while AWQ dequantizes to bf16 before each matmul. The strict tier is TTFT bound (P0), so FP8 reaches it at 2 req/s and AWQ only at 0.5.
+- **AWQ reads half of FP8's bytes but decodes no faster.** Two candidate causes: per-step dequantization, and 25% longer replies that keep more requests decoding at once. The length-replay run (`configs/p1_replay.yaml`) separates the second.
+- Quality trade-off (P1 quality gate above): FP8 keeps citations and loses at most 1.3% answer F1 at 95% confidence, but is inconclusive against the 0.99 bar; AWQ passes on answers and loses 2.3% citation F1.
+- Limits: one MIG slice, not the full GPU; AWQ's 3 req/s and FP8's strict-tier 2 req/s pass with one repeat at 98.9 to 99.0%, so they sit at the edge of the 0.5 req/s grid. On A30 (no FP8 tensor cores), FP8 is expected to save memory only, which may reverse the FP8 vs AWQ ranking; the A30 sweep tests this.
+
 ## P2 pilot: speculative decoding
 
 SGLang, Qwen3-4B, 200 HotpotQA prompts with natural reply lengths, 1 repeat, on an RTX PRO 6000 Blackwell 1g.24gb MIG slice. The pilot checks launches and acceptance length (a property of model and data); goodput comes from the A30 sweeps.
 
-| Method | Extra memory | Accept length | p99 TPOT, 1 req/s | p99 TTFT, 1 req/s | Strict-tier attainment, 1 req/s |
+| Method | Extra memory | Accept length | p50 TPOT | p99 TPOT | p99 TTFT |
 | --- | --- | --- | --- | --- | --- |
-| None (bf16) | 0 | 1 | 83.4 ms | 0.93 s | 0.74 |
-| N-gram | 0 | 2.97 | 40.1 ms (-52%) | 0.93 s | 0.87 |
-| Qwen3-0.6B draft | ~1.2 GB + draft KV | 2.84 | 77.3 ms (-7%) | 1.71 s | 0.61 |
-| EAGLE-3 head | a few hundred MB | 2.27 | 67.7 ms (-19%) | 1.51 s | 0.70 |
+| None (bf16) | 0 | 1 | 22.6 ms | 63.8 ms | 0.62 s |
+| N-gram | 0 | rerun | 16.6 ms (1.36x) | 41.1 ms | 0.63 s |
+| Qwen3-0.6B draft | ~1.2 GB + draft KV | 2.84 | 14.4 ms (1.57x) | 55.0 ms | 1.00 s |
+| EAGLE-3 head | a few hundred MB | 2.27 | 13.2 ms (1.71x) | 44.2 ms | 0.91 s |
 
-- RAG replies copy entities and phrases from the retrieved documents, so drafting by lookup in the context is both the most accurate and the cheapest.
-- Acceptance length alone does not predict speedup: the 0.6B draft runs a full forward pass per drafted token and prefills the whole prompt, so most of its gain is spent on drafting.
+At 0.5 req/s. The 1 req/s n-gram run is excluded: SGLang's n-gram drafter keeps a corpus of every token generated since server start, and the sweep reused the same prompts across rates on one server, so the 1 req/s run drafted from its own earlier replies (median TPOT 3.6 ms, impossible for honest drafting). `run_sweep.py` now flushes caches, including that corpus, before every measured run; n-gram is to be rerun.
+
+- Acceptance length alone does not predict speedup: EAGLE-3 accepts the fewest tokens per step but gives the largest median speedup, while the 0.6B draft runs a full forward pass per drafted token and prefills the whole prompt, which also raises TTFT.
+- N-gram trims the tail (lowest p99 TPOT) more than the median; whether it holds at higher load needs the rerun.
+- **Same answers, not the same bytes.** On the 1,000-question quality set, greedy speculation changes 12 to 14% of replies at the token level, while a bf16 rerun reproduces 100%: verification runs different kernel shapes, so near-tied tokens can flip. Answer quality does not move:
+
+  | Method | Replies identical to bf16 | Answer-F1 recovery [95% CI] | Citation-F1 recovery [95% CI] | Mean reply tokens |
+  | --- | --- | --- | --- | --- |
+  | bf16 rerun | 100% | 1.000 | 1.000 | 46.0 |
+  | N-gram | 87.6% | 0.998 [0.993, 1.002] | 1.003 [0.999, 1.007] | 46.3 |
+  | EAGLE-3 | 86.4% | 1.005 [0.996, 1.014] | 0.997 [0.992, 1.002] | 46.0 |
+
+  Reply length is unchanged, so the TPOT gains are serving speed, not shorter replies. Reproduce with `configs/quality_spec.yaml` and `analysis/spec_identity.py`.
 - Speculation lowers TPOT only. The remaining strict-tier misses come from TTFT, which speculation cannot fix.
 - Limits: one repeat, two rates (0.5 and 1 req/s), a MIG slice rather than the A30. The EAGLE-3 head is third-party ([WhiFlash/Qwen3-4B-EAGLE3](https://huggingface.co/WhiFlash/Qwen3-4B-EAGLE3), CC BY-NC-SA, research use only); draft settings are 3 steps, top-k 1, 4 draft tokens.
 
@@ -93,6 +120,7 @@ SGLang, Qwen3-4B, 200 HotpotQA prompts with natural reply lengths, 1 repeat, on 
 | Role | GPU |
 | --- | --- |
 | Main experiments | NVIDIA A30, 24 GB (Ampere), UCSD DSMLP |
+| Contrast (FP8 tensor cores) | RTX PRO 6000 Blackwell, 1g.24gb MIG slice, UCSD DSMLP |
 | Contrast (planned) | L4, 24 GB (Ada, FP8) |
 | Reference (planned) | A100 |
 
@@ -103,8 +131,8 @@ SGLang, Qwen3-4B, 200 HotpotQA prompts with natural reply lengths, 1 repeat, on 
 | Phase | Content |
 | --- | --- |
 | P0 Baseline | Done: request-rate sweep, TTFT/TPOT/goodput, KV pool and admission policy |
-| P1 Weight quantization | Quality gate done (all 7,405 questions); serving sweeps on real RAG prompts with natural reply lengths, plus a length-replay run to split AWQ's goodput change into serving speed and verbosity |
-| P2 Speculative decoding | Pilot done (n-gram leads); A30 sweeps of acceptance rate and goodput vs. load, with the draft's memory counted |
+| P1 Weight quantization | Quality gate done (all 7,405 questions); Blackwell serving sweep done, A30 next; serving sweeps on real RAG prompts with natural reply lengths, plus a length-replay run to split AWQ's goodput change into serving speed and verbosity |
+| P2 Speculative decoding | Pilot done (EAGLE-3 leads on median TPOT; n-gram to rerun); sweeps of acceptance rate and goodput vs. load, with the draft's memory counted |
 | P3 Budget allocation | Combine with KV cache compression; goodput Pareto frontier over weights, draft model, KV cache and batch |
 | P4 Write-up | Per-optimization breakdown |
 
