@@ -1,0 +1,4 @@
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition MIG 1g.24gb, 46 SMs, 23.6 GiB
+copy bandwidth: 371 GB/s (read + write)
+bf16 matmul 8192^3: 50 TFLOPS
+fp8 matmul 8192^3: 127 TFLOPS
