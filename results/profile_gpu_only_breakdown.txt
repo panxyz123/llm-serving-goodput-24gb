@@ -1,0 +1,18 @@
+
+fp8_rate4-1797745499.8313258-TP-0.trace.json.gz: window 8.02 s, GPU busy 98%, 300482 kernels
+ share  total ms   calls  mean us  kernel
+ 46.5%    3650.2   53280     68.5  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
+ 12.4%     970.2    2340    414.6  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
+  9.7%     758.6    1116    679.8  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
+  8.3%     648.8   13320     48.7  void flashinfer::BatchPrefillWithPagedKVCacheKernel<true, flashinfer::KernelTraits<(flashinfer::MaskMode)0, 16
+  7.4%     577.3     302   1911.7  void cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_16x16_128x1_tn_align8>(cutlass_80_wmma_te
+  2.4%     191.0     864    221.1  void flashinfer::BatchPrefillWithRaggedKVCacheKernel<flashinfer::KernelTraits<(flashinfer::MaskMode)1, 128u, 2
+  2.4%     185.9   14184     13.1  void sglang::act_and_mul_kernel<__nv_bfloat16, (sglang::ActivationKind)0, true, false, false, false, false, fa
+  2.3%     181.6      92   1973.8  std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, __nv_bfloat16, __nv_bfloat16, __nv_bflo
+  2.1%     165.7   56736      2.9  void sglang::per_token_group_quant_flat_kernel<sglang::QuantTrait<__nv_bfloat16, __nv_fp8_e4m3, 128u, false, f
+  1.7%     133.9   28368      4.7  kernel_cutlass_kernel_flashinfernormkernelsfused_add_rmsnormFusedAddRMSNormKernel_object_at__tensorptrbf16gmem
+  0.6%      47.6     864     55.0  void flashinfer::BatchPrefillWithPagedKVCacheKernel<true, flashinfer::KernelTraits<(flashinfer::MaskMode)0, 12
+  0.6%      46.5   11700      4.0  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_
+  0.5%      42.6   14184      3.0  void sglang::fused_rope_kernel<true, 128l, true, __nv_bfloat16, __nv_bfloat16, long, 16u>(sglang::FusedRopePar
+  0.5%      41.5   14184      2.9  void sglang::fused_qknorm_half_warp<true, __nv_bfloat16>(sglang::QKNormParams)
+  0.5%      40.5   14184      2.9  void sglang::store_kvcache_kernel<2048l, 2048l, 128u, true, long>(sglang::StoreKVCacheParams)
