@@ -1,0 +1,35 @@
+# P3 (E2): FP8 KV cache on prefill-heavy RAG traffic, the control for
+# configs/p3_kv_chat.yaml. Same prompts, reply format and natural reply lengths
+# as configs/p1.yaml. fp8 is rerun here (not reused from results/p1) so both
+# variants are measured with the same code, including the cache flush after
+# warmup that P1's runs predate.
+#
+# Expectation (to test): RAG replies are short, so concurrency is set by
+# arrivals rather than by KV capacity; a larger KV pool should change little.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: 200
+  seed: 0
+  output_len: 512        # cap
+ignore_eos: false
+
+request_rates: [0.5, 1, 2, 3, 4, 6, 8]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
+  - {name: fp8-kv8, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e4m3]}
+
+output_csv: results/p3_kv/rag/runs.csv
+raw_dir: results/raw/p3_kv/rag

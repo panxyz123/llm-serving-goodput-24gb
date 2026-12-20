@@ -12,6 +12,11 @@ Kinds:
              output is scored for the answer (EM/F1) and for its citations
              (against the gold paragraphs), and the same prompts are the
              realistic serving workload.
+  sharegpt   Real chat traffic (decode-heavy): the first human turn of each
+             ShareGPT conversation as the prompt, the recorded first reply's
+             token count as output_len (replayed with ignore_eos), filtered as
+             in vLLM's ShareGPT benchmark (prompt < max_prompt_len, prompt +
+             reply < max_total_len, both >= 4 tokens).
 
 Prompts are shuffled with `seed` and the first num_prompts kept, so a
 smaller set is always a prefix of a larger one (the 200-prompt sweep set is
@@ -46,6 +51,10 @@ def dataset_path(cfg):
     if d["kind"] == "synthetic":  # name kept stable: P0 rows reference it
         return Path("data") / (f"{d['kind']}_{model}_in{d['input_len']}"
                                f"_out{d['output_len']}_n{d['num_prompts']}"
+                               f"_s{d['seed']}.jsonl")
+    if d["kind"] == "sharegpt":
+        return Path("data") / (f"sharegpt_{model}_p{d.get('max_prompt_len', 1024)}"
+                               f"_t{d.get('max_total_len', 2048)}_n{d['num_prompts']}"
                                f"_s{d['seed']}.jsonl")
     n = d.get("num_prompts") or "all"
     replay = "_replay-" + Path(d["lengths_from"]).stem[:40] if d.get("lengths_from") else ""
@@ -122,7 +131,37 @@ def hotpotqa(cfg, tok):
                "type": row["type"], "level": row["level"]}
 
 
-KINDS = {"synthetic": synthetic, "hotpotqa": hotpotqa}
+def sharegpt(cfg, tok):
+    import random
+
+    from huggingface_hub import hf_hub_download
+
+    d = cfg["dataset"]
+    path = hf_hub_download("anon8231489123/ShareGPT_Vicuna_unfiltered",
+                           "ShareGPT_V3_unfiltered_cleaned_split.json", repo_type="dataset")
+    pairs = [(c["conversations"][0]["value"], c["conversations"][1]["value"])
+             for c in json.load(open(path))
+             if len(c.get("conversations", [])) >= 2
+             and c["conversations"][0]["from"] == "human"
+             and c["conversations"][1]["from"] == "gpt"]
+    random.Random(d["seed"]).shuffle(pairs)
+    max_p, max_t = d.get("max_prompt_len", 1024), d.get("max_total_len", 2048)
+    n = 0
+    for human, gpt in pairs:
+        # Same chat rendering as the RAG prompts: Qwen3 non-thinking template.
+        prompt = tok.apply_chat_template([{"role": "user", "content": human}], tokenize=False,
+                                         add_generation_prompt=True, enable_thinking=False)
+        p_len = len(tok.encode(prompt, add_special_tokens=False))
+        o_len = len(tok.encode(gpt, add_special_tokens=False))
+        if p_len < 4 or o_len < 4 or p_len >= max_p or p_len + o_len >= max_t:
+            continue
+        yield {"id": n, "prompt": prompt, "prompt_tokens": p_len, "output_len": o_len}
+        n += 1
+        if n >= d["num_prompts"]:
+            break
+
+
+KINDS = {"synthetic": synthetic, "hotpotqa": hotpotqa, "sharegpt": sharegpt}
 
 
 def main():
