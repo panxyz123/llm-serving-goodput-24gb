@@ -14,3 +14,17 @@ data/*.jsonl
 
 # Jupyter autosave copies (DSMLP JupyterLab)
 .ipynb_checkpoints/
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# local scratch
+**/_to_delete/
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# local scratch
+**/_to_delete/
