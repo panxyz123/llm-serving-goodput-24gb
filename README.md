@@ -2,13 +2,14 @@
 
 SLO-aware LLM serving study on a single 24 GB GPU: how to split memory across model weights, draft model, KV cache and batch to maximize goodput, with SGLang and vLLM.
 
-> Status: P0 (baseline) done. P1 (weight quantization): quality gate done on all 7,405 HotpotQA validation questions; serving sweeps done on an RTX PRO 6000 Blackwell slice, A30 next. P2 (speculative decoding): pilot done; n-gram to rerun with cache isolation, then full sweeps.
+> Status: P0 (baseline) done. P1 (weight quantization): quality gate done on all 7,405 HotpotQA validation questions; serving sweeps done on an RTX PRO 6000 Blackwell slice, A30 next. P2 (speculative decoding): pilot done; n-gram to rerun with cache isolation, then full sweeps. P5 (prefill/decode disaggregation, 2 x T4): done.
 
 ## Highlights
 
 Qwen3-4B on one 24 GB GPU. P0: NVIDIA A30, synthetic 2,048-token prompts, 256-token outputs. P1 and P2: HotpotQA RAG prompts, natural reply lengths, RTX PRO 6000 Blackwell 24 GB MIG slice.
 
 - **FP8 quadruples goodput and makes the strict SLO reachable.** On a Blackwell 24 GB slice, FP8 weights lift relaxed-tier goodput from 1 to 4 req/s and strict-tier goodput from 0 to 2 req/s. FP8 tensor cores halve prefill time (p99 TTFT 0.51 s to 0.23 s at 0.5 req/s), which is what the strict tier needs.
+- **Whether to disaggregate depends on the workload shape.** On 2 GPUs, prefill/decode disaggregation (1P1D, NIXL KV transfer) cuts p99 TPOT 7x or more on prefill-heavy RAG traffic, while two data-parallel replicas sustain 3x the goodput on decode-heavy chat (1.5 vs 0.5 req/s). Two repeats.
 - **KV budget, not the framework, sets goodput.** At the same KV budget (63k tokens), SGLang and vLLM reach the same goodput, 1.5 req/s. vLLM's higher default goodput comes from its 52% larger default KV pool.
 - **+52% KV tokens gives at least +33% goodput.** Raising vLLM's KV pool from 63k to 96k tokens lifts goodput from 1.5 to at least 2 req/s.
 - **The best framework depends on the SLO.** At the same 63k-token budget, under an SLO of 3x unloaded latency (TTFT <= ~0.73 s, TPOT <= 43 ms), SGLang sustains 1.5 req/s and vLLM 1 req/s: SGLang's reservation keeps TPOT flat, vLLM's optimistic admission raises it. Recomputed from per-request records, no rerun.
@@ -115,6 +116,33 @@ At 0.5 req/s. The 1 req/s n-gram run is excluded: SGLang's n-gram drafter keeps 
 - Speculation lowers TPOT only. The remaining strict-tier misses come from TTFT, which speculation cannot fix.
 - Limits: one repeat, two rates (0.5 and 1 req/s), a MIG slice rather than the A30. The EAGLE-3 head is third-party ([WhiFlash/Qwen3-4B-EAGLE3](https://huggingface.co/WhiFlash/Qwen3-4B-EAGLE3), CC BY-NC-SA, research use only); draft settings are 3 steps, top-k 1, 4 draft tokens.
 
+## P5 results: prefill/decode disaggregation (2 x T4)
+
+At a fixed GPU count, is it better to split prefill and decode across the two GPUs (PD, 1 prefill + 1 decode instance) or to run two full replicas (data parallel, DP)? Production fixes GPU type and count, so this is the decision that matters; no memory capping is applied.
+
+Setup: Kaggle, 2 x Tesla T4 (16 GB, PCIe, P2P available), Qwen3-4B in fp16 (T4 has no bf16), vLLM 0.35.0 with NixlConnector (`kv_producer` on GPU 0, `kv_consumer` on GPU 1) behind vLLM's toy proxy; DP routes each request to a random GPU. Prefix caching stays on and is reset before each measured run. 100 requests per point, Poisson arrivals, rates are totals over both GPUs, two repeats (different seeds) at the points that decide the conclusions.
+
+Two workload shapes:
+- **RAG (prefill-heavy):** HotpotQA prompts from P1 (mean ~1.5k tokens), natural reply length (~43 tokens).
+- **Chat (decode-heavy):** ShareGPT first turns, replies replayed at their recorded length (vLLM's ShareGPT benchmark convention: prompt < 1,024 and prompt + reply < 2,048 tokens).
+
+| Chat, relaxed tier (TTFT <= 2 s, TPOT <= 100 ms) | DP | PD |
+| --- | --- | --- |
+| Goodput (mean attainment of 2 repeats >= 99%) | **1.5 req/s** | 0.5 req/s |
+| p50 TPOT at 1 req/s | 57 ms | 92 to 99 ms |
+
+| RAG, p99 TPOT (rep 0 / rep 1) | DP | PD |
+| --- | --- | --- |
+| 0.25 req/s | 404 / 398 ms | **57 / 58 ms** |
+| 0.5 req/s | 771 / 515 ms | **61 / 58 ms** |
+| Saturation throughput (rep 0) | ~1.08 req/s | ~0.69 req/s |
+
+- **Chat: DP wins.** Chat prompts are short, so the PD prefill GPU idles while all decoding sits on one GPU; DP decodes on both.
+- **RAG: PD removes prefill interference.** In DP, every ~1.5k-token prefill stalls the requests decoding on that GPU, so p99 TPOT reaches 0.4 to 0.8 s even at low load; PD keeps it near 60 ms at every rate. The cost is capacity: one GPU does all prefill, so PD saturates earlier and is more sensitive to bursts (rep 1 p50 TTFT at 0.5 req/s: 5.7 s vs 2.0 s for DP).
+- **Same shape dependence as the single-GPU levers:** a decode-side lever only pays when decode is the bottleneck. KV transfer itself is small: in the feasibility check (Qwen3-1.7B), NIXL moved ~150 MB of prompt KV in 22 ms (about 7 GB/s), and PD added ~88 ms to unloaded TTFT including the proxy hop.
+- Limits: T4 is not the main-line GPU, so only PD vs DP is compared, not absolute numbers. A T4 needs ~2 s to prefill a 1.5k-token prompt for Qwen3-4B, so the RAG workload cannot meet the 2 s TTFT tier at any rate for either config; the RAG comparison is on TPOT and on attainment under a looser SLO (TTFT <= 10 s, TPOT <= 200 ms: PD 100% vs DP 91% at 0.25 req/s, rep 0). Goodput resolution is the rate grid, so the chat ratio lies between 1.5x and 4x. Rep 1 numbers come from the run log (raw records lost); rep 0 has per-request records. Not covered: other PD ratios (xPyD) and mixed workloads.
+- Data: `results/p5_pd/` (feasibility run, `sweep_20261219/`, `sweep_20261219_rep1/`); notebooks in `notebooks/p5_*`.
+
 ## Hardware
 
 | Role | GPU |
@@ -123,6 +151,7 @@ At 0.5 req/s. The 1 req/s n-gram run is excluded: SGLang's n-gram drafter keeps 
 | Contrast (FP8 tensor cores) | RTX PRO 6000 Blackwell, 1g.24gb MIG slice, UCSD DSMLP |
 | Contrast (planned) | L4, 24 GB (Ada, FP8) |
 | Reference (planned) | A100 |
+| PD disaggregation (P5) | 2 x Tesla T4, 16 GB, Kaggle |
 
 24 GB is the cost-optimized inference tier cloud providers offer for small and medium models (L4 on AWS G6 and GCP G2, A10G on AWS G5). The pinned framework releases ship CUDA 13 builds, which need driver >= 580; `env/setup.sh` stops early on older drivers.
 
@@ -135,8 +164,9 @@ At 0.5 req/s. The 1 req/s n-gram run is excluded: SGLang's n-gram drafter keeps 
 | P2 Speculative decoding | Pilot done (EAGLE-3 leads on median TPOT; n-gram to rerun); sweeps of acceptance rate and goodput vs. load, with the draft's memory counted |
 | P3 Budget allocation | Combine with KV cache compression; goodput Pareto frontier over weights, draft model, KV cache and batch |
 | P4 Write-up | Per-optimization breakdown |
+| P5 PD disaggregation | Done on 2 x T4: PD vs data parallel on RAG and chat shapes |
 
-Custom kernels are added only where profiling shows a kernel bottleneck; the kernels themselves live in [cuda-llm-inference-primitives-t4](https://github.com/panxyz123/cuda-llm-inference-primitives-t4). Possible extensions: chunked prefill vs. prefill/decode disaggregation (needs multiple GPUs), KV cache offload to host memory, TPU comparison.
+Custom kernels are added only where profiling shows a kernel bottleneck; the kernels themselves live in [cuda-llm-inference-primitives-t4](https://github.com/panxyz123/cuda-llm-inference-primitives-t4). Possible extensions: other PD ratios (xPyD) and mixed workloads, KV cache offload to host memory, TPU comparison.
 
 ## Reproduce
 
