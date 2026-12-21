@@ -1,0 +1,30 @@
+# P3 (E2) extension of configs/p3_kv_chat_high.yaml for fp8-kv8 only: it still
+# met the relaxed SLO at 16 req/s (fp8 failed there on TTFT), so these rates
+# look for its limit. Same prompts, SLOs and output files as the parent config;
+# rows are keyed by variant and rate, so they merge into the same CSV.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: sharegpt
+  num_prompts: 600
+  seed: 0
+  max_prompt_len: 1024
+  max_total_len: 2048
+ignore_eos: true
+
+request_rates: [20, 24]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - {name: fp8-kv8, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e4m3]}
+
+output_csv: results/p3_kv/chat_high/runs.csv
+raw_dir: results/raw/p3_kv/chat_high
