@@ -1,0 +1,39 @@
+# P3 (E2) extension: configs/p3_kv_chat.yaml at higher request rates, to find
+# where fp8 and fp8-kv8 stop meeting the SLOs (both still met 100% at 6 req/s).
+# Same prompts (600 here; the first 200 are the base config's set, same seed),
+# same variants and SLOs. More prompts than the base config so that a high-rate
+# run spends most of its time at steady-state concurrency rather than ramping
+# up: at 16 req/s, 200 requests arrive in about 12 s while each one decodes
+# for 5 to 10 s.
+#
+# At these rates the KV footprint should approach the KV pool size (estimate:
+# about 130 concurrent requests x ~430 tokens at 16 req/s), where fp8_e4m3's
+# doubled pool could change goodput, not just TPOT.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: sharegpt
+  num_prompts: 600
+  seed: 0
+  max_prompt_len: 1024
+  max_total_len: 2048
+ignore_eos: true
+
+request_rates: [8, 12, 16]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - {name: bf16, framework: sglang, server_args: []}
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
+  - {name: fp8-kv8, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e4m3]}
+
+output_csv: results/p3_kv/chat_high/runs.csv
+raw_dir: results/raw/p3_kv/chat_high
