@@ -1,0 +1,23 @@
+
+fp8_rate0.5-1797818565.5578666-TP-0.trace.json.gz: window 5.15 s, GPU busy (sum) 72%, 220503 kernels
+  busy (union) 71.9%; idle gaps: 218400, median 0.5 us, p90 0.9 us, max 1307.5 ms
+    gaps       0 to 50 us:  218340 gaps,   2.2% of window
+    gaps    50 to 1000 us:      58 gaps,   0.1% of window
+    gaps  1000 to 5000 us:       0 gaps,   0.0% of window
+    gaps          >= 5 ms:       2 gaps,  25.8% of window
+ share  total ms   calls  mean us  kernel
+ 64.8%    2401.7   34992     68.6  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
+ 11.3%     417.3     212   1968.2  std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, __nv_bfloat16, __nv_bfloat16, __nv_bflo
+  5.8%     213.2    8748     24.4  void flashinfer::BatchPrefillWithPagedKVCacheKernel<true, flashinfer::KernelTraits<(flashinfer::MaskMode)0, 16
+  4.2%     156.5     396    395.3  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
+  2.4%      90.4     180    502.1  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
+  1.8%      66.8      35   1907.4  void cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_16x16_128x1_tn_align8>(cutlass_80_wmma_te
+  1.6%      59.9   35568      1.7  void sglang::per_token_group_quant_flat_kernel<sglang::QuantTrait<__nv_bfloat16, __nv_fp8_e4m3, 128u, false, f
+  1.4%      53.1   17784      3.0  kernel_cutlass_kernel_flashinfernormkernelsfused_add_rmsnormFusedAddRMSNormKernel_object_at__tensorptrbf16gmem
+  1.2%      43.3    8892      4.9  void sglang::act_and_mul_kernel<__nv_bfloat16, (sglang::ActivationKind)0, true, false, false, false, false, fa
+  0.9%      32.7     144    227.4  void flashinfer::BatchPrefillWithRaggedKVCacheKernel<flashinfer::KernelTraits<(flashinfer::MaskMode)1, 128u, 2
+  0.8%      29.7   34992      0.8  void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native::FillFunctor<float> 
+  0.8%      29.2   34992      0.8  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<c10::Float8_e4m3fn>, std::array<char
+  0.6%      20.6    8748      2.4  void flashinfer::PersistentVariableLengthMergeStatesKernel<8u, 16u, 8u, 4u, __nv_bfloat16, __nv_bfloat16, int>
+  0.5%      18.5    8892      2.1  void sglang::fused_rope_kernel<true, 128l, true, __nv_bfloat16, __nv_bfloat16, long, 16u>(sglang::FusedRopePar
+  0.4%      16.5    8892      1.9  void sglang::fused_qknorm_half_warp<true, __nv_bfloat16>(sglang::QKNormParams)
