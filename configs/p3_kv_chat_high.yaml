@@ -20,7 +20,7 @@ dataset:
   max_total_len: 2048
 ignore_eos: true
 
-request_rates: [8, 12, 16]
+request_rates: [6, 8, 12, 16]   # 6 overlaps the base config: checks that 600 vs 200 prompts agree
 repeats: 2
 warmup_requests: 10
 
