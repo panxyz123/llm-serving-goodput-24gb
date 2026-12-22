@@ -30,10 +30,15 @@ Usage: python data/prepare_dataset.py --config configs/quality.yaml
 """
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import yaml
+
+# env/activate.sh points this at the pod-local disk, because the DSMLP home
+# quota is small and prompt sets rebuild deterministically. Default: data/.
+DATA_DIR = Path(os.environ.get("PROMPT_DATA_DIR", "data"))
 
 PROMPT_VERSION = "ar1"  # answer + reason with citations; bump if the text changes
 RAG_INSTRUCTION = (
@@ -49,16 +54,16 @@ def dataset_path(cfg):
     d = cfg["dataset"]
     model = cfg["model"].replace("/", "_")
     if d["kind"] == "synthetic":  # name kept stable: P0 rows reference it
-        return Path("data") / (f"{d['kind']}_{model}_in{d['input_len']}"
+        return DATA_DIR / (f"{d['kind']}_{model}_in{d['input_len']}"
                                f"_out{d['output_len']}_n{d['num_prompts']}"
                                f"_s{d['seed']}.jsonl")
     if d["kind"] == "sharegpt":
-        return Path("data") / (f"sharegpt_{model}_p{d.get('max_prompt_len', 1024)}"
+        return DATA_DIR / (f"sharegpt_{model}_p{d.get('max_prompt_len', 1024)}"
                                f"_t{d.get('max_total_len', 2048)}_n{d['num_prompts']}"
                                f"_s{d['seed']}.jsonl")
     n = d.get("num_prompts") or "all"
     replay = "_replay-" + Path(d["lengths_from"]).stem[:40] if d.get("lengths_from") else ""
-    return Path("data") / (f"{d['kind']}-{PROMPT_VERSION}_{d.get('split', 'validation')}"
+    return DATA_DIR / (f"{d['kind']}-{PROMPT_VERSION}_{d.get('split', 'validation')}"
                            f"_{model}_out{d['output_len']}_n{n}_s{d['seed']}{replay}.jsonl")
 
 
@@ -180,9 +185,13 @@ def main():
     out = dataset_path(cfg)
     out.parent.mkdir(parents=True, exist_ok=True)
     rows = list(KINDS[kind](cfg, tok))
-    with open(out, "w") as f:
+    # Write then rename, so an interrupted write cannot leave a truncated set
+    # that later runs would accept as complete.
+    tmp = out.with_suffix(".tmp")
+    with open(tmp, "w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
+    tmp.replace(out)
     lens = [r["prompt_tokens"] for r in rows]
     print(f"wrote {out}: {len(rows)} prompts, prompt tokens min/mean/p95/max = "
           f"{min(lens)}/{np.mean(lens):.0f}/{np.percentile(lens, 95):.0f}/{max(lens)}")

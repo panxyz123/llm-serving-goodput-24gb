@@ -7,6 +7,8 @@ if [ ! -d "$ENV_ROOT/venv-$_fw" ]; then
   return 1 2>/dev/null || exit 1
 fi
 export HF_HOME="$ENV_ROOT/hf-cache"
+# Prompt sets built by data/prepare_dataset.py.
+export PROMPT_DATA_DIR="$ENV_ROOT/data"
 # JIT build caches (FlashInfer, DeepGEMM) default to ~/.cache; keep them off
 # the small home quota.
 export XDG_CACHE_HOME="$ENV_ROOT/xdg-cache"
