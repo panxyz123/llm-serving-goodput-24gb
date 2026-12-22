@@ -1,5 +1,10 @@
 
-fp8_rate4-1797745499.8313258-TP-0.trace.json.gz: window 8.02 s, GPU busy 98%, 300482 kernels
+fp8_rate4-1797745499.8313258-TP-0.trace.json.gz: window 8.02 s, GPU busy (sum) 98%, 300482 kernels
+  busy (union) 97.7%; idle gaps: 295240, median 0.5 us, p90 1.0 us, max 0.3 ms
+    gaps       0 to 50 us:  295147 gaps,   2.2% of window
+    gaps    50 to 1000 us:      93 gaps,   0.1% of window
+    gaps  1000 to 5000 us:       0 gaps,   0.0% of window
+    gaps          >= 5 ms:       0 gaps,   0.0% of window
  share  total ms   calls  mean us  kernel
  46.5%    3650.2   53280     68.5  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
  12.4%     970.2    2340    414.6  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMma
