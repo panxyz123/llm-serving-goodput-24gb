@@ -1,0 +1,42 @@
+# Does an FP8 KV cache change RAG answer quality, and does the format matter?
+#
+# Same 7,405 HotpotQA questions, prompts and eval settings as
+# configs/quality.yaml. All three variants use FP8 weights, so only the KV cache
+# format differs. The baseline is the fp8 run already in results/quality
+# (skipped here, resumed by key). Unlike the needle tests (results/p3_needle),
+# which simulate the formats, this uses SGLang's own FP8 KV cache.
+#
+# Pass: lower end of the 95% CI of answer-F1 recovery >= 0.99. Real loss: the
+# whole CI is below 0.99. Otherwise inconclusive.
+#
+# Compare with FP8 weights: python analysis/compare_quality.py --config configs/quality_kv.yaml
+# Compare with bf16:        python analysis/compare_quality.py --config configs/quality.yaml
+#
+# Limit: prompts average 1.5k tokens, so this says nothing about long contexts.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: hotpotqa
+  split: validation
+  num_prompts: null      # all 7,405 questions
+  seed: 0
+  output_len: 512
+
+eval:
+  max_tokens: 512
+  concurrency: 64
+
+baseline_variant: fp8
+recovery_target: 0.99
+citation_bar: false
+
+variants:
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
+  - {name: fp8-kv-e4m3, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e4m3]}
+  - {name: fp8-kv-e5m2, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e5m2]}
+
+output_dir: results/quality
+raw_dir: results/raw/quality

@@ -7,7 +7,9 @@ Model: Qwen3-4B. Workloads: RAG (long prompts, short answers) and chat (short pr
 ## Highlights
 
 - **FP8 weights: 4x goodput on RAG.** 1 to 4 req/s under the relaxed SLO against bf16, and 4x AWQ 4-bit under the strict SLO (2 vs 0.5 req/s), with at most 1.3% answer-F1 loss (95% confidence).
-- **FP8 KV cache: at least 1.3x more on chat.** Storing KV in e4m3 doubles the KV pool. At 16 req/s it keeps p99 TTFT at 0.17 s, where FP8 weights alone start queueing and reach 2.5 to 5 s.
+- **Chat: 3x strict goodput from three changes.** FP8 weights, a higher CUDA graph batch limit and an FP8 KV cache together lift default bf16 serving from 4 to 12 req/s.
+- **One default setting was hiding a latency cliff.** On 24 GB GPUs, SGLang builds CUDA graphs only up to batch 48. Raising the limit cuts median TPOT by 47% at 8 req/s.
+- **FP8 KV cache: 1.3x goodput on chat, even after that tuning.** e4m3 doubles the KV pool, so 16 req/s runs without queueing (p99 TTFT 0.14 s, against more than 10 s without it).
 - **EAGLE-3 cuts median TPOT by 43% but adds no goodput on RAG.** Faster decoding does not help when prefill is what breaks the SLO.
 - **Disaggregate for RAG, replicate for chat.** On 2 GPUs, prefill/decode disaggregation cuts RAG p99 TPOT by 7x or more, while two data-parallel replicas sustain 3x the goodput on chat.
 - **KV budget matters more than the framework.** With equal KV pools, SGLang and vLLM reach the same goodput. 52% more KV tokens buys 33% more.
@@ -18,7 +20,8 @@ Model: Qwen3-4B. Workloads: RAG (long prompts, short answers) and chat (short pr
 | --- | --- | --- | --- |
 | FP8 weights | **4x** goodput | **1.5x** goodput | Faster matmuls in prefill, half the weight bytes per decode step |
 | AWQ 4-bit weights | 3x goodput | not tested | Fewest bytes to read, but prefill still computes in bf16 |
-| FP8 KV cache (on top of FP8 weights) | no change | **at least 1.3x** goodput | Only pays when the KV pool fills up |
+| Higher CUDA graph limit (on top of FP8 weights) | not tested | relaxed unchanged, **strict 1.7x** | Only matters when more than 48 requests decode at once |
+| FP8 KV cache (on top of both) | no change (default graph limit) | **1.3x** goodput | Only pays when the KV pool fills up |
 | EAGLE-3 speculative decoding | no goodput change, median TPOT -43% | not tested | Speeds up decode, slows down prefill |
 | PD disaggregation vs data parallel (2 GPUs) | **p99 TPOT 7x lower** | goodput 3x lower | Removes prefill interference, but only one GPU decodes |
 
@@ -58,7 +61,7 @@ RAG, SGLang, 200 requests per run, 2 repeats per rate:
 
 - **AWQ wins when the GPU is nearly idle, FP8 wins under load.** With few requests, decode is limited by memory bandwidth and AWQ reads the fewest bytes. Under load, compute takes over: FP8 runs on FP8 tensor cores (127 TFLOPS measured on this slice, against 50 for bf16), while AWQ converts back to bf16 before each matmul.
 - **AWQ's longer replies are not the cause.** Forcing AWQ to bf16's reply lengths did not raise its goodput.
-- **The GPU is the bottleneck, not the scheduler.** At 4 req/s on FP8 the GPU is busy 97.7% of the time, and matrix multiplies take about two thirds of that.
+- **On RAG, the GPU is the bottleneck, not the scheduler.** At 4 req/s on FP8 the GPU is busy 97.7% of the time, and matrix multiplies take about two thirds of that.
 
 **Answer quality**, on all 7,405 HotpotQA validation questions, as recovery relative to bf16:
 
@@ -69,18 +72,39 @@ RAG, SGLang, 200 requests per run, 2 repeats per rate:
 
 bf16 scores 0.555 answer F1 and 0.807 citation F1, with 45.7 tokens per reply. AWQ keeps the answers but loses 2.3% of citation quality and writes 26% longer replies. FP8 keeps the citations; its confidence interval reaches just below a 0.99 recovery bar, so a loss of up to 1.3% cannot be ruled out.
 
-### FP8 KV cache
+### Tuning chat: CUDA graphs and FP8 KV cache
 
-Chat, SGLang, 2 repeats per rate:
+Chat, SGLang, 2 repeats per rate. Each row adds one change to the row above:
 
-| Configuration | KV pool | Relaxed goodput | Strict goodput | p99 TTFT at 16 req/s | Peak queue at 16 req/s |
-| --- | --- | --- | --- | --- | --- |
-| bf16 | 62k tokens | 8 req/s | 4 req/s | 23 to 26 s | 211 to 229 |
-| FP8 weights | 86k tokens | 12 req/s | 6 req/s | 2.5 to 5.0 s | 38 to 71 |
-| FP8 weights + e4m3 KV | ~173k tokens | **at least 16 req/s** | 6 req/s | **0.16 to 0.17 s** | **0** |
+| Configuration | Relaxed goodput | Strict goodput |
+| --- | --- | --- |
+| bf16, default settings | 8 req/s | 4 req/s |
+| + FP8 weights | 12 req/s | 6 req/s |
+| + CUDA graph limit raised from 48 | 12 req/s | 10 req/s |
+| + e4m3 KV cache | **16 req/s** | **12 req/s** |
 
-- **The gain comes from capacity.** At 16 req/s, FP8 weights alone run out of KV room and requests wait; with e4m3 KV nothing queues.
-- **It also trims latency before that point.** At 6 req/s, median TPOT drops by about 10%.
+**The CUDA graph limit.** A CUDA graph records one decode step so the CPU can launch it in a single call. For GPUs under 35 GB, SGLang 0.5.23 records graphs only up to batch 48; larger batches launch kernel by kernel. FP8 median TPOT doubled between 6 and 8 req/s, just as the number of running requests passed 48. Changing only this limit, to 192:
+
+| FP8 weights, strict SLO | Default limit | Limit 192 |
+| --- | --- | --- |
+| Median TPOT at 8 req/s | 41.0 to 42.3 ms | **21.4 to 22.9 ms** |
+| Attainment at 8 req/s | 12 to 30% | **100%** |
+| Median TPOT at 12 req/s | 44.7 to 46.6 ms | **33.8 to 38.1 ms** |
+
+The extra graphs cost 2% of the KV pool at 192 and about 5% at 384.
+
+**The KV cache format.** Both variants with FP8 weights and the graph limit at 384, 1,200 requests per run:
+
+| | bf16 KV | e4m3 KV |
+| --- | --- | --- |
+| KV pool | ~82k tokens | ~165k tokens |
+| Median TPOT at 12 req/s | 35.8 to 40.9 ms | **25.0 to 27.0 ms** |
+| p99 TTFT at 16 req/s | 10.7 to 16.6 s | **0.14 s** |
+| Peak queue at 16 req/s | 146 to 210 | **0** |
+| Peak throughput | 3,182 tokens/s | **4,268 tokens/s** |
+
+- **More room means no queue.** At 16 req/s the bf16 KV pool is too small and requests wait. With e4m3 they do not, until about 20 req/s.
+- **It also speeds up decoding,** by about a third at 12 req/s, since each step reads half the KV bytes.
 - **RAG does not benefit.** Replies are short, so the KV pool never becomes the limit: relaxed goodput is 4 req/s either way. The strict tier reads 2 vs 1 req/s, a difference of 3 requests in 400.
 
 **Choosing the format: e4m3 over e5m2.** Both take one byte per value, so the choice is about accuracy. Needle-in-a-haystack retrieval following [RULER](https://arxiv.org/abs/2404.06654), with the same prompts for every cache format:
@@ -152,8 +176,9 @@ A30, synthetic 2,048-token prompts with 256-token outputs, relaxed goodput:
 - One 4B model. Goodput is only as fine as the tested rates: "4 req/s" means 4 passed and 6 did not.
 - The Blackwell results are for one MIG slice, not the full card. Results from different GPUs are not compared with each other.
 - Points measured while the shared GPU was visibly slowed down (about 2x higher TPOT at low load) were discarded and rerun.
-- Chat runs use 200 requests up to 6 req/s and 600 from 6 to 16 req/s. The two sets agree at 6 req/s, where they overlap.
-- Chat above 6 req/s runs at SGLang's default CUDA graph setting, which was not tuned.
+- Chat runs use 200 to 1,200 requests, more at higher rates, so the rows of the chat goodput table come from separate sweeps. The two smaller sets agree at 6 req/s, where they overlap.
+- FP8 weights with the raised graph limit pass the strict tier at 10 req/s only narrowly (98.4% and 99.7%); 8 req/s passes at 100%.
+- bf16 weights were not rerun with the raised graph limit, so the chat gain of FP8 weights alone holds for default settings.
 - The second disaggregation repeat has summary numbers only; its per-request records were lost.
 - The EAGLE-3 head is third-party ([WhiFlash/Qwen3-4B-EAGLE3](https://huggingface.co/WhiFlash/Qwen3-4B-EAGLE3)) and licensed for non-commercial use.
 
@@ -176,7 +201,9 @@ Swap the config to run another experiment:
 | Weight quantization | `configs/p1.yaml`, `configs/p1_replay.yaml` | `results/p1/`, `results/p1_replay/` |
 | Answer quality | `configs/quality.yaml`, `configs/quality_spec.yaml` with `bench/eval_quality.py` | `results/quality/` |
 | Speculative decoding | `configs/p2.yaml` | `results/p2/` |
-| FP8 KV cache | `configs/p3_kv_chat.yaml`, `configs/p3_kv_chat_high.yaml`, `configs/p3_kv_rag.yaml` | `results/p3_kv/` |
+| CUDA graph limit | `configs/p3_graph_chat.yaml` | `results/p3_graph/` |
+| FP8 KV cache | `configs/p3_kv_chat_graph.yaml`, `configs/p3_kv_rag.yaml` | `results/p3_kv/` |
+| Chat at default settings | `configs/p3_kv_chat.yaml`, `configs/p3_kv_chat_high.yaml` | `results/p3_kv/` |
 | KV format accuracy | `notebooks/p3_needle_*.ipynb`, then `python analysis/needle_summary.py` | `results/p3_needle/` |
 | Disaggregation | `notebooks/p5_pd_sweep_kaggle.ipynb` | `results/p5_pd/` |
 | Profiling | `bench/profile_run.py`, `analysis/kernel_breakdown.py` | `results/profile_gpu_only_breakdown.txt` |
