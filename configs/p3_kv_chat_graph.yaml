@@ -1,0 +1,42 @@
+# Does the FP8 KV cache still raise chat goodput once the CUDA graph limit is
+# lifted?
+#
+# p3_kv_chat_high compared fp8 and fp8-kv8 at SGLang's default decode graph
+# limit (batch 48). p3_graph_chat then showed that lifting the limit roughly
+# halves fp8 median TPOT at 8 req/s. Faster steps free KV sooner, so fp8 may no
+# longer queue at 16 req/s and the KV cache gain has to be measured again.
+#
+# Both variants use the same limit, 384: fp8-kv8 peaked at 346 running requests
+# at 24 req/s. The only difference between them is the KV cache format.
+# 1,200 prompts (the first 600 are p3_kv_chat_high's set) keep the arrival
+# window at 50 s or longer, so high rates spend more of the run at steady load.
+#
+# Decision: compare relaxed and strict goodput of the two variants.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: sharegpt
+  num_prompts: 1200
+  seed: 0
+  max_prompt_len: 1024
+  max_total_len: 2048
+ignore_eos: true
+
+request_rates: [10, 12, 16, 20, 24]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - {name: fp8-graph384, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--cuda-graph-max-bs-decode, "384"]}
+  - {name: fp8-kv8-graph384, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e4m3, --cuda-graph-max-bs-decode, "384"]}
+
+output_csv: results/p3_kv/chat_graph/runs.csv
+raw_dir: results/raw/p3_kv/chat_graph
