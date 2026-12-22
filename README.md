@@ -82,7 +82,19 @@ Chat, SGLang, 2 repeats per rate:
 - **The gain comes from capacity.** At 16 req/s, FP8 weights alone run out of KV room and requests wait; with e4m3 KV nothing queues.
 - **It also trims latency before that point.** At 6 req/s, median TPOT drops by about 10%.
 - **RAG does not benefit.** Replies are short, so the KV pool never becomes the limit: relaxed goodput is 4 req/s either way. The strict tier reads 2 vs 1 req/s, a difference of 3 requests in 400.
-- **Why e4m3 and not e5m2:** in separate offline needle-in-a-haystack tests, e5m2 lost up to 13 points of accuracy. Answer quality with e4m3 KV was not measured on these two workloads.
+
+**Choosing the format: e4m3 over e5m2.** Both take one byte per value, so the choice is about accuracy. Needle-in-a-haystack retrieval following [RULER](https://arxiv.org/abs/2404.06654), with the same prompts for every cache format:
+
+| Model | Task | fp16 | e4m3 | e5m2 | INT4 |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3-4B, 2K to 16K | Single needle | 100% | 100% | 100% | 18% |
+| Qwen3-4B, 2K to 16K | With 3 distractors | 100% | 100% | 100% | 34% |
+| Qwen2.5-0.5B, 2K to 32K | Single needle | 97.2% | 96.0% | 89.0% | not tested |
+| Qwen2.5-0.5B, 2K to 32K | With 3 distractors | 88.0% | 85.6% | **74.8%** | not tested |
+
+- Qwen3-4B, the model served here, retrieves perfectly with either FP8 format. A crude INT4 cache fails on the same prompts, so the test can detect a damaged cache.
+- The smaller model separates the two: e5m2 loses up to 13 points and e4m3 at most 2.4. The gap between them is significant on both tasks (paired McNemar test, p < 0.001), so e4m3 is the safer default.
+- The formats are simulated by rounding K and V as they enter the cache (Hugging Face Transformers, T4). Answer quality with e4m3 KV was not measured on the RAG and chat workloads.
 
 ### Speculative decoding
 
@@ -165,6 +177,7 @@ Swap the config to run another experiment:
 | Answer quality | `configs/quality.yaml`, `configs/quality_spec.yaml` with `bench/eval_quality.py` | `results/quality/` |
 | Speculative decoding | `configs/p2.yaml` | `results/p2/` |
 | FP8 KV cache | `configs/p3_kv_chat.yaml`, `configs/p3_kv_chat_high.yaml`, `configs/p3_kv_rag.yaml` | `results/p3_kv/` |
+| KV format accuracy | `notebooks/p3_needle_*.ipynb`, then `python analysis/needle_summary.py` | `results/p3_needle/` |
 | Disaggregation | `notebooks/p5_pd_sweep_kaggle.ipynb` | `results/p5_pd/` |
 | Profiling | `bench/profile_run.py`, `analysis/kernel_breakdown.py` | `results/profile_gpu_only_breakdown.txt` |
 
@@ -176,8 +189,8 @@ bench/       load generator, server launcher, sweep runner, profiler
 configs/     one YAML per experiment
 data/        prompt set builder (HotpotQA, ShareGPT, synthetic)
 env/         pinned SGLang and vLLM environments
-notebooks/   two-GPU disaggregation experiments (Kaggle)
+notebooks/   needle tests (Colab) and two-GPU disaggregation (Kaggle)
 results/     summary CSVs and per-request records
 ```
 
-Related: [cuda-llm-inference-primitives-t4](https://github.com/panxyz123/cuda-llm-inference-primitives-t4), hand-written CUDA kernels for LLM inference.
+Related: [cuda-llm-inference-primitives-t4](https://github.com/panxyz123/cuda-llm-inference-primitives-t4), hand-written CUDA kernels for LLM inference. The needle tests are my part of a UCSD ECE 226 team project, [kv-cache-attention](https://github.com/jingwenzz/kv-cache-attention).

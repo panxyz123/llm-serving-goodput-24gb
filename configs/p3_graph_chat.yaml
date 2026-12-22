@@ -1,0 +1,37 @@
+# Does SGLang's default CUDA graph limit cap chat goodput?
+#
+# On GPUs under 35 GB, SGLang 0.5.23 captures decode CUDA graphs only up to
+# batch size 48; larger batches run without a graph. In p3_kv_chat_high, fp8
+# median TPOT doubled between 6 and 8 req/s (19 to 39 ms) while peak running
+# requests went from 46 to 98. This run changes only the graph limit.
+#
+# The default variant is rerun here so both are measured in the same session.
+# Larger graphs may take memory from the KV pool: compare
+# sglang:kv_cache_memory_usage_gb in metrics_json between the two variants.
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: sharegpt
+  num_prompts: 600
+  seed: 0
+  max_prompt_len: 1024
+  max_total_len: 2048
+ignore_eos: true
+
+request_rates: [8, 12]
+repeats: 2
+warmup_requests: 10
+
+slo_tiers:
+  relaxed: {ttft_s: 2.0,  tpot_s: 0.100}
+  strict:  {ttft_s: 0.45, tpot_s: 0.040}
+attainment_target: 0.99
+
+variants:
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8, server_args: []}
+  - {name: fp8-graph192, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--cuda-graph-max-bs-decode, "192"]}
+
+output_csv: results/p3_graph/chat/runs.csv
+raw_dir: results/raw/p3_graph/chat

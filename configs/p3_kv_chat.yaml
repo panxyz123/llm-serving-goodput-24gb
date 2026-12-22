@@ -3,8 +3,8 @@
 # (ignore_eos), so every variant does exactly the same work. bf16 is the
 # baseline; fp8 is P1's winner; fp8-kv8 adds an e4m3 KV cache, which halves KV
 # bytes per token and so roughly doubles the KV pool at the same memory budget.
-# e4m3, not e5m2: ECE 226 needle tests showed e5m2 losing up to 13 points while
-# e4m3 stayed within noise (Qwen3-4B lossless to 16K).
+# e4m3 over e5m2: in the needle tests (results/p3_needle), Qwen3-4B kept 100%
+# with both, but Qwen2.5-0.5B lost 13 points with e5m2 and 2 with e4m3.
 #
 # Check the flag against the pinned SGLang before the first run:
 #   python -m sglang.launch_server --help | grep -A3 kv-cache-dtype
