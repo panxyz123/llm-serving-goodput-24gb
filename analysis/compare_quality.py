@@ -42,10 +42,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", required=True)
     p.add_argument("--boot", type=int, default=2000)
+    p.add_argument("--baseline", help="compare against this variant instead of the config's")
     args = p.parse_args()
     cfg = yaml.safe_load(open(args.config))
     target = cfg["recovery_target"]
-    base_name = cfg["baseline_variant"]
+    base_name = args.baseline or cfg["baseline_variant"]
     cite_bar = cfg.get("citation_bar", False)
 
     rows = list(csv.DictReader(open(Path(cfg["output_dir"]) / "summary.csv")))

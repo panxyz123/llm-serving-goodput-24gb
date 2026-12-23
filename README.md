@@ -7,9 +7,9 @@ Model: Qwen3-4B. Workloads: RAG (long prompts, short answers) and chat (short pr
 ## Highlights
 
 - **FP8 weights: 4x goodput on RAG.** 1 to 4 req/s under the relaxed SLO against bf16, and 4x AWQ 4-bit under the strict SLO (2 vs 0.5 req/s), with at most 1.3% answer-F1 loss (95% confidence).
-- **Chat: 3x strict goodput from three changes.** FP8 weights, a higher CUDA graph batch limit and an FP8 KV cache together lift default bf16 serving from 4 to 12 req/s.
+- **Chat: 3x strict goodput from three changes.** FP8 weights, a higher CUDA graph batch limit and an FP8 KV cache lift default bf16 serving from 4 to 12 req/s.
 - **One default setting was hiding a latency cliff.** On 24 GB GPUs, SGLang builds CUDA graphs only up to batch 48. Raising the limit cuts median TPOT by 47% at 8 req/s.
-- **FP8 KV cache: 1.3x goodput on chat, even after that tuning.** e4m3 doubles the KV pool, so 16 req/s runs without queueing (p99 TTFT 0.14 s, against more than 10 s without it).
+- **FP8 KV cache: use it for chat, not for RAG.** On chat, e4m3 doubles the KV pool, adds 1.3x goodput and keeps accuracy on long step-by-step replies (GSM8K), where the same-size e5m2 format scores lower. On RAG it adds no goodput and costs 3.8% answer F1.
 - **EAGLE-3 cuts median TPOT by 43% but adds no goodput on RAG.** Faster decoding does not help when prefill is what breaks the SLO.
 - **Disaggregate for RAG, replicate for chat.** On 2 GPUs, prefill/decode disaggregation cuts RAG p99 TPOT by 7x or more, while two data-parallel replicas sustain 3x the goodput on chat.
 - **KV budget matters more than the framework.** With equal KV pools, SGLang and vLLM reach the same goodput. 52% more KV tokens buys 33% more.
@@ -21,7 +21,7 @@ Model: Qwen3-4B. Workloads: RAG (long prompts, short answers) and chat (short pr
 | FP8 weights | **4x** goodput | **1.5x** goodput | Faster matmuls in prefill, half the weight bytes per decode step |
 | AWQ 4-bit weights | 3x goodput | not tested | Fewest bytes to read, but prefill still computes in bf16 |
 | Higher CUDA graph limit (on top of FP8 weights) | not tested | relaxed unchanged, **strict 1.7x** | Only matters when more than 48 requests decode at once |
-| FP8 KV cache (on top of both) | no change (default graph limit) | **1.3x** goodput | Only pays when the KV pool fills up |
+| FP8 KV cache (on top of both) | no goodput change, answer F1 -3.8%: **leave off** | **1.3x** goodput, accuracy kept: **turn on** | Only pays when the KV pool fills up |
 | EAGLE-3 speculative decoding | no goodput change, median TPOT -43% | not tested | Speeds up decode, slows down prefill |
 | PD disaggregation vs data parallel (2 GPUs) | **p99 TPOT 7x lower** | goodput 3x lower | Removes prefill interference, but only one GPU decodes |
 
@@ -93,7 +93,7 @@ Chat, SGLang, 2 repeats per rate. Each row adds one change to the row above:
 
 The extra graphs cost 2% of the KV pool at 192 and about 5% at 384.
 
-**The KV cache format.** Both variants with FP8 weights and the graph limit at 384, 1,200 requests per run:
+**Doubling the KV pool with e4m3.** Both variants with FP8 weights and the graph limit at 384, 1,200 requests per run:
 
 | | bf16 KV | e4m3 KV |
 | --- | --- | --- |
@@ -107,7 +107,22 @@ The extra graphs cost 2% of the KV pool at 192 and about 5% at 384.
 - **It also speeds up decoding,** by about a third at 12 req/s, since each step reads half the KV bytes.
 - **RAG does not benefit.** Replies are short, so the KV pool never becomes the limit: relaxed goodput is 4 req/s either way. The strict tier reads 2 vs 1 req/s, a difference of 3 requests in 400.
 
-**Choosing the format: e4m3 over e5m2.** Both take one byte per value, so the choice is about accuracy. Needle-in-a-haystack retrieval following [RULER](https://arxiv.org/abs/2404.06654), with the same prompts for every cache format:
+**What it costs in quality.** SGLang's own FP8 KV cache with FP8 weights throughout, scored against the bf16 KV cache on the same questions. ShareGPT has no gold answers, so chat quality uses GSM8K, which has the same shape: short prompts and long replies.
+
+| Shape | Task | KV format | Score kept [95% CI] | Mean reply tokens (bf16 KV) |
+| --- | --- | --- | --- | --- |
+| Chat | GSM8K accuracy, 8,792 questions | e4m3 | **1.001 [0.997, 1.005]** | 227.8 (231.3) |
+| Chat | GSM8K accuracy, 8,792 questions | e5m2 | 0.996 [0.991, 1.000] | 231.1 (231.3) |
+| RAG | HotpotQA answer F1, 7,405 questions | e4m3 | 0.962 [0.953, 0.971] | 45.4 (45.0) |
+| RAG | HotpotQA answer F1, 7,405 questions | e5m2 | 0.951 [0.940, 0.961] | 38.6 (45.0) |
+
+- **e4m3 against bf16:** twice the KV pool and 1.3x chat goodput, with no measurable accuracy loss on chat (93.6% against 93.4%).
+- **e4m3 against e5m2:** both take one byte per value, so e5m2 saves no extra memory, and it scores lower. Compared directly on the same questions, e5m2 keeps 99.5% of e4m3's accuracy on chat (95% CI 99.0% to 99.9%) and 97.8% of its citation F1 on RAG (97.3% to 98.4%). Serving speed with e5m2 was not measured.
+- **RAG fails the 99% bar with either format.**
+- **So the choice follows the workload:** e4m3 goes on for chat, where it raises goodput, and stays off for RAG, where it would only cost quality.
+- GSM8K is math reasoning, so it does not cover the style or multi-turn quality of open-ended chat. It combines the test and train splits; train questions may have been seen in training, so only the comparison is meaningful, not the absolute accuracy.
+
+**Needle tests did not predict the RAG loss.** Needle-in-a-haystack retrieval following [RULER](https://arxiv.org/abs/2404.06654), with the same prompts for every format:
 
 | Model | Task | fp16 | e4m3 | e5m2 | INT4 |
 | --- | --- | --- | --- | --- | --- |
@@ -116,9 +131,9 @@ The extra graphs cost 2% of the KV pool at 192 and about 5% at 384.
 | Qwen2.5-0.5B, 2K to 32K | Single needle | 97.2% | 96.0% | 89.0% | not tested |
 | Qwen2.5-0.5B, 2K to 32K | With 3 distractors | 88.0% | 85.6% | **74.8%** | not tested |
 
-- Qwen3-4B, the model served here, retrieves perfectly with either FP8 format. A crude INT4 cache fails on the same prompts, so the test can detect a damaged cache.
-- The smaller model separates the two: e5m2 loses up to 13 points and e4m3 at most 2.4. The gap between them is significant on both tasks (paired McNemar test, p < 0.001), so e4m3 is the safer default.
-- The formats are simulated by rounding K and V as they enter the cache (Hugging Face Transformers, T4). Answer quality with e4m3 KV was not measured on the RAG and chat workloads.
+- Qwen3-4B retrieves perfectly with either FP8 format, while the same model loses answer quality on HotpotQA. Copying one number is an easier task than combining facts from several paragraphs.
+- The smaller model does separate the formats (paired McNemar test, p < 0.001 on both tasks), in the same order as HotpotQA: e4m3 is the better of the two.
+- The needle tests simulate the formats by rounding K and V as they enter the cache (Hugging Face Transformers, T4), so the two tests also differ in how the cache is quantized.
 
 ### Speculative decoding
 
@@ -174,6 +189,8 @@ A30, synthetic 2,048-token prompts with 256-token outputs, relaxed goodput:
 ## Limits
 
 - One 4B model. Goodput is only as fine as the tested rates: "4 req/s" means 4 passed and 6 did not.
+- ShareGPT replies were replayed at fixed length and not scored; chat quality is measured on GSM8K instead.
+- The FP8 KV cache is SGLang's default, without calibrated scaling factors.
 - The Blackwell results are for one MIG slice, not the full card. Results from different GPUs are not compared with each other.
 - Points measured while the shared GPU was visibly slowed down (about 2x higher TPOT at low load) were discarded and rerun.
 - Chat runs use 200 to 1,200 requests, more at higher rates, so the rows of the chat goodput table come from separate sweeps. The two smaller sets agree at 6 req/s, where they overlap.
@@ -199,7 +216,7 @@ Swap the config to run another experiment:
 | --- | --- | --- |
 | Framework and KV budget | `configs/p0.yaml` | `results/p0/` |
 | Weight quantization | `configs/p1.yaml`, `configs/p1_replay.yaml` | `results/p1/`, `results/p1_replay/` |
-| Answer quality | `configs/quality.yaml`, `configs/quality_spec.yaml` with `bench/eval_quality.py` | `results/quality/` |
+| Answer quality | `configs/quality.yaml`, `configs/quality_spec.yaml`, `configs/quality_kv.yaml`, `configs/quality_kv_chat.yaml` with `bench/eval_quality.py` | `results/quality/`, `results/quality_chat/` |
 | Speculative decoding | `configs/p2.yaml` | `results/p2/` |
 | CUDA graph limit | `configs/p3_graph_chat.yaml` | `results/p3_graph/` |
 | FP8 KV cache | `configs/p3_kv_chat_graph.yaml`, `configs/p3_kv_rag.yaml` | `results/p3_kv/` |
@@ -214,7 +231,7 @@ Swap the config to run another experiment:
 analysis/    goodput, SLO recomputation, quality comparison, kernel breakdown
 bench/       load generator, server launcher, sweep runner, profiler
 configs/     one YAML per experiment
-data/        prompt set builder (HotpotQA, ShareGPT, synthetic)
+data/        prompt set builder (HotpotQA, ShareGPT, GSM8K, synthetic)
 env/         pinned SGLang and vLLM environments
 notebooks/   needle tests (Colab) and two-GPU disaggregation (Kaggle)
 results/     summary CSVs and per-request records
