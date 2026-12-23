@@ -3,3 +3,4 @@ NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | sglang | gsm8k_Qwen_Qw
 variant        F1          F1 rec [95% CI]  cite F1        cite rec [95% CI]  format  out tok  answer / citation / overall
 fp8         0.934     1.000 [1.000, 1.000]    0.000     0.000 [0.000, 0.000]   0.929    231.3  baseline
 fp8-kv-e4m3  0.936     1.001 [0.997, 1.005]    0.000     0.000 [0.000, 0.000]   0.920    227.8  pass / n/a (info) / pass
+fp8-kv-e5m2  0.930     0.996 [0.991, 1.000]    0.000     0.000 [0.000, 0.000]   0.955    231.1  pass / n/a (info) / pass
