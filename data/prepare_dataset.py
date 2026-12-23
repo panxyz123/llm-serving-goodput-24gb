@@ -17,6 +17,9 @@ Kinds:
              token count as output_len (replayed with ignore_eos), filtered as
              in vLLM's ShareGPT benchmark (prompt < max_prompt_len, prompt +
              reply < max_total_len, both >= 4 tokens).
+  gsm8k      Grade-school math with worked solutions (test then train split):
+             short prompts and step-by-step replies, so chat-shaped, but with
+             a numeric answer that can be scored. Quality only.
 
 Prompts are shuffled with `seed` and the first num_prompts kept, so a
 smaller set is always a prefix of a larger one (the 200-prompt sweep set is
@@ -62,6 +65,8 @@ def dataset_path(cfg):
                                f"_t{d.get('max_total_len', 2048)}_n{d['num_prompts']}"
                                f"_s{d['seed']}.jsonl")
     n = d.get("num_prompts") or "all"
+    if d["kind"] == "gsm8k":
+        return DATA_DIR / f"gsm8k_{model}_out{d['output_len']}_n{n}_s{d['seed']}.jsonl"
     replay = "_replay-" + Path(d["lengths_from"]).stem[:40] if d.get("lengths_from") else ""
     return DATA_DIR / (f"{d['kind']}-{PROMPT_VERSION}_{d.get('split', 'validation')}"
                            f"_{model}_out{d['output_len']}_n{n}_s{d['seed']}{replay}.jsonl")
@@ -136,6 +141,31 @@ def hotpotqa(cfg, tok):
                "type": row["type"], "level": row["level"]}
 
 
+GSM8K_INSTRUCTION = (
+    "Solve the problem step by step. Then give the final answer on the last "
+    "line in exactly this format:\nAnswer: <number>"
+)
+
+
+def gsm8k(cfg, tok):
+    from datasets import concatenate_datasets, load_dataset
+
+    d = cfg["dataset"]
+    ds = concatenate_datasets([load_dataset("openai/gsm8k", "main", split=s)
+                               for s in ("test", "train")]).shuffle(seed=d["seed"])
+    if d.get("num_prompts"):
+        ds = ds.select(range(d["num_prompts"]))
+    for i, row in enumerate(ds):
+        # Same chat rendering as the other prompts: Qwen3 non-thinking template.
+        prompt = tok.apply_chat_template(
+            [{"role": "user", "content": f"{GSM8K_INSTRUCTION}\n\n{row['question']}"}],
+            tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        yield {"id": i, "prompt": prompt,
+               "prompt_tokens": len(tok.encode(prompt, add_special_tokens=False)),
+               "output_len": d["output_len"],
+               "answer": row["answer"].split("####")[-1].strip()}
+
+
 def sharegpt(cfg, tok):
     import random
 
@@ -166,7 +196,8 @@ def sharegpt(cfg, tok):
             break
 
 
-KINDS = {"synthetic": synthetic, "hotpotqa": hotpotqa, "sharegpt": sharegpt}
+KINDS = {"synthetic": synthetic, "hotpotqa": hotpotqa, "sharegpt": sharegpt,
+         "gsm8k": gsm8k}
 
 
 def main():

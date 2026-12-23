@@ -10,6 +10,10 @@ would actually be served. From each reply:
             the gold supporting facts (precision, recall, F1)
   format    whether the reply followed the format at all
 
+GSM8K (dataset kind gsm8k) is scored by its final number instead: 1 if it
+equals the gold number, else 0, stored as both em and f1. It has no citations,
+so the citation fields are 0.
+
 Runs at bounded concurrency (not a latency test): greedy decoding, natural
 end of sequence, max_tokens as a cap. Each reply's output length is kept,
 so the bf16 run also supplies the lengths for replayed sweeps.
@@ -100,9 +104,22 @@ def citation_scores(reason, gold_docs, num_docs=10):
     return prec, rec, f, sorted(cited)
 
 
+NUM = r"-?\$?\d[\d,]*(?:\.\d+)?"
+FINAL_RE = re.compile(r"answer[^\w-]*(" + NUM + ")", re.I)
+
+
+def parse_number(text):
+    """-> (number or None, format_ok). The number on the last "Answer:" line,
+    or the last number in the reply (off-format) when there is none."""
+    hits, ok = FINAL_RE.findall(text), True
+    if not hits:
+        hits, ok = re.findall(NUM, text), False
+    return (float(re.sub(r"[$,]", "", hits[-1])) if hits else None), ok
+
+
 # --- generation ---------------------------------------------------------------
 
-async def generate_all(url, model, items, max_tokens, concurrency):
+async def generate_all(url, model, items, max_tokens, concurrency, numeric=False):
     sem = asyncio.Semaphore(concurrency)
     out = []
     timeout = aiohttp.ClientTimeout(total=None, sock_read=600)
@@ -127,6 +144,14 @@ async def generate_all(url, model, items, max_tokens, concurrency):
                         rec["output_tokens"] = (body.get("usage") or {}).get("completion_tokens")
             except Exception as e:  # scored as wrong, run continues
                 rec["error"] = f"{type(e).__name__}: {e}"[:200]
+            if numeric:
+                num, rec["format_ok"] = parse_number(rec["raw"] or "")
+                rec["pred"] = "" if num is None else f"{num:g}"
+                hit = num is not None and abs(num - float(rec["answer"].replace(",", ""))) < 1e-6
+                rec["em"] = rec["f1"] = float(hit)
+                rec["cite_p"] = rec["cite_r"] = rec["cite_f1"] = 0.0
+                out.append(rec)
+                return
             answer, reason, ok = parse_reply(rec["raw"] or "")
             rec["pred"], rec["format_ok"] = answer, ok
             rec["em"] = exact_match(answer, rec["answer"])
@@ -179,7 +204,8 @@ def main():
                    var.get("server_args", [])) as url:
             t0 = time.perf_counter()
             recs = asyncio.run(generate_all(url, model, items, ev["max_tokens"],
-                                            ev["concurrency"]))
+                                            ev["concurrency"],
+                                            numeric=cfg["dataset"]["kind"] == "gsm8k"))
             wall = time.perf_counter() - t0
         n = len(recs)
         outs = [r["output_tokens"] for r in recs if r["output_tokens"]]

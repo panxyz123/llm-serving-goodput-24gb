@@ -1,0 +1,40 @@
+# Does the e4m3 KV cache change answers on chat-shaped work?
+#
+# e4m3 raises goodput on chat only (results/p3_kv/chat_graph), but its quality
+# was measured on RAG (configs/quality_kv.yaml). ShareGPT has no gold answers,
+# so this uses GSM8K: short prompts, step-by-step replies, a number to check.
+# Both variants use FP8 weights and the graph limit of the goodput runs; only
+# the KV cache format differs. Test and train splits are combined for a tighter
+# interval: train questions may have been seen in training, which affects both
+# variants alike, so read the paired comparison, not the absolute accuracy.
+#
+# Pass: lower end of the 95% CI of accuracy recovery >= 0.99. Real loss: the
+# whole CI is below 0.99. Otherwise inconclusive.
+#
+# Compare: python analysis/compare_quality.py --config configs/quality_kv_chat.yaml
+# (the F1 columns are accuracy; citations do not apply)
+
+model: Qwen/Qwen3-4B
+
+dataset:
+  kind: gsm8k
+  num_prompts: null      # all 8,792 questions
+  seed: 0
+  output_len: 1024       # cap only
+
+eval:
+  max_tokens: 1024
+  concurrency: 128
+
+baseline_variant: fp8
+recovery_target: 0.99
+citation_bar: false
+
+variants:
+  - {name: fp8, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--cuda-graph-max-bs-decode, "384"]}
+  - {name: fp8-kv-e4m3, framework: sglang, model: Qwen/Qwen3-4B-FP8,
+     server_args: [--kv-cache-dtype, fp8_e4m3, --cuda-graph-max-bs-decode, "384"]}
+
+output_dir: results/quality_chat
+raw_dir: results/raw/quality_chat

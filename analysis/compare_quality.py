@@ -73,7 +73,7 @@ def main():
             if r is base:
                 verdict = "baseline"
             else:
-                a, c_ = judge(lo, hi), judge(clo, chi)
+                a, c_ = judge(lo, hi), judge(clo, chi) if bc.any() else "n/a"
                 parts = [a, c_] if cite_bar else [a]
                 overall = ("fail" if "fail" in parts else
                            "inconclusive" if "inconclusive" in parts else "pass")
