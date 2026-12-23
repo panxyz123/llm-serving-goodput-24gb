@@ -1,0 +1,17 @@
+
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | sglang | hotpotqa-ar1_validation_Qwen_Qwen3-4B_out512_n1000_s0.jsonl | bar: answer-F1 recovery >= 0.99 (CI lower bound)
+variant        F1          F1 rec [95% CI]  cite F1        cite rec [95% CI]  format  out tok  answer / citation / overall
+bf16        0.569     1.000 [1.000, 1.000]    0.809     1.000 [1.000, 1.000]   1.000     46.0  baseline
+awq         0.584     1.026 [0.995, 1.061]    0.787     0.973 [0.956, 0.990]   1.000     57.5  pass / fail (info) / pass
+fp8         0.565     0.993 [0.972, 1.013]    0.815     1.008 [0.996, 1.020]   0.999     45.1  inconclusive / pass (info) / inconclusive
+bf16-rerun  0.569     1.000 [1.000, 1.000]    0.809     1.000 [1.000, 1.000]   1.000     46.0  pass / pass (info) / pass
+ngram       0.568     0.998 [0.993, 1.002]    0.811     1.003 [0.999, 1.007]   1.000     46.3  pass / pass (info) / pass
+eagle3      0.571     1.005 [0.996, 1.014]    0.806     0.997 [0.992, 1.002]   1.000     46.0  pass / pass (info) / pass
+
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | sglang | hotpotqa-ar1_validation_Qwen_Qwen3-4B_out512_nall_s0.jsonl | bar: answer-F1 recovery >= 0.99 (CI lower bound)
+variant        F1          F1 rec [95% CI]  cite F1        cite rec [95% CI]  format  out tok  answer / citation / overall
+bf16        0.555     1.000 [1.000, 1.000]    0.807     1.000 [1.000, 1.000]   1.000     45.7  baseline
+awq         0.573     1.031 [1.019, 1.043]    0.788     0.977 [0.970, 0.983]   1.000     57.5  pass / fail (info) / pass
+fp8         0.553     0.995 [0.987, 1.002]    0.811     1.006 [1.001, 1.010]   1.000     45.0  inconclusive / pass (info) / inconclusive
+fp8-kv-e4m3  0.531     0.957 [0.947, 0.966]    0.813     1.008 [1.003, 1.013]   1.000     45.4  fail / pass (info) / fail
+fp8-kv-e5m2  0.525     0.946 [0.935, 0.956]    0.795     0.986 [0.980, 0.991]   0.998     38.6  fail / inconclusive (info) / fail
